@@ -1,0 +1,175 @@
+package cn.flow.app;
+
+import java.io.*;
+import java.net.*;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.*;
+
+// Shared by the VPN and short-lived, user-triggered HTTPS latency checks.
+final class Engine implements AutoCloseable {
+  private final String secret = UUID.randomUUID().toString();
+  private final File folder;
+  private final String exe;
+  private volatile Process child;
+  private int port;
+  private final Set<Socket> active = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  void cancelChecks() {
+    for (Socket s : active)
+      try {
+        s.close();
+      } catch (IOException ignored) {
+      }
+  }
+
+  Engine(File files, String path, String name) {
+    folder = new File(files, name);
+    exe = path;
+  }
+
+  // Validate the filtered list with the same binary that will run the VPN.
+  void validate(Feed f) throws Exception {
+    folder.mkdirs();
+    File cfg = new File(folder, "config.yaml");
+    org.json.JSONArray all = new org.json.JSONArray();
+    for (Map<String, Object> n : f.nodes) {
+      org.json.JSONObject copy = new org.json.JSONObject(n);
+      copy.put("name", "Node" + all.length());
+      all.put(copy);
+    }
+    String json = Profile.render(new org.json.JSONObject().put("proxies", all));
+    try {
+      Files.write(cfg.toPath(), json.getBytes("UTF-8"));
+      child =
+          new ProcessBuilder(exe, "-t", "-d", folder.getAbsolutePath())
+              .redirectErrorStream(true)
+              .redirectOutput(new File("/dev/null"))
+              .start();
+      if (!child.waitFor(20, TimeUnit.SECONDS) || child.exitValue() != 0) throw new IOException();
+    } finally {
+      close();
+      cfg.delete();
+    }
+  }
+
+  boolean alive() {
+    Process p = child;
+    return p != null && p.isAlive();
+  }
+
+  void launch(Map<String, Object> node) throws Exception {
+    launch(node, new Policy());
+  }
+
+  void launch(Map<String, Object> node, Policy policy) throws Exception {
+    folder.mkdirs();
+    try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+      port = ss.getLocalPort();
+    }
+    File config = new File(folder, "config.yaml");
+    try {
+      Files.write(config.toPath(), Profile.config(node, port, secret, policy).getBytes("UTF-8"));
+      // Android denies route-table enumeration to ordinary apps. The service
+      // excludes our UID from the VPN and Policy rejects our own SOCKS endpoint.
+      ProcessBuilder builder = new ProcessBuilder(exe, "-d", folder.getAbsolutePath());
+      builder.environment().put("DISABLE_LOOPBACK_DETECTOR", "true");
+      child = builder.redirectErrorStream(true).redirectOutput(new File("/dev/null")).start();
+      // Slow devices can time out on the loopback handshake during a cold start.
+      long start = System.nanoTime();
+      while (alive() && System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20)) {
+        try (Socket s = new Socket()) {
+          login(s);
+          return;
+        } catch (ConnectException | SocketTimeoutException e) {
+          Thread.sleep(100);
+        }
+      }
+      throw new IOException();
+    } finally {
+      config.delete();
+    }
+  }
+
+  String bridge() {
+    return Profile.bridge(port, secret);
+  }
+
+  private void login(Socket s) throws Exception {
+    s.connect(new InetSocketAddress("127.0.0.1", port), 2000);
+    s.setSoTimeout(4000);
+    DataOutputStream out = new DataOutputStream(s.getOutputStream());
+    DataInputStream in = new DataInputStream(s.getInputStream());
+    out.write(new byte[] {5, 1, 2});
+    if (in.readUnsignedShort() != 0x0502) throw new IOException();
+    byte[] password = secret.getBytes("US-ASCII");
+    out.writeByte(1);
+    out.writeByte(4);
+    out.writeBytes("flow");
+    out.writeByte(password.length);
+    out.write(password);
+    if (in.readUnsignedShort() != 0x0100) throw new IOException();
+  }
+
+  long measure() throws Exception {
+    final String host = "www.gstatic.com";
+    if (!alive()) throw new IOException();
+    Socket connection = new Socket();
+    active.add(connection);
+    try (Socket socket = connection) {
+      login(socket);
+      socket.setSoTimeout(8000);
+      DataInputStream in = new DataInputStream(socket.getInputStream());
+      DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+      long start = System.nanoTime();
+      ByteArrayOutputStream request = new ByteArrayOutputStream();
+      request.write(new byte[] {5, 1, 0, 3, (byte) host.length()});
+      request.write(host.getBytes("US-ASCII"));
+      request.write(1);
+      request.write(187);
+      out.write(request.toByteArray());
+      if (in.readUnsignedShort() != 0x0500 || in.readUnsignedByte() != 0) throw new IOException();
+      int kind = in.readUnsignedByte();
+      int len = kind == 1 ? 4 : kind == 4 ? 16 : kind == 3 ? in.readUnsignedByte() : 0;
+      if (len == 0) throw new IOException();
+      in.readFully(new byte[len + 2]);
+      SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+      try (SSLSocket tls = (SSLSocket) factory.createSocket(socket, host, 443, true)) {
+        tls.setSoTimeout(8000);
+        SSLParameters params = tls.getSSLParameters();
+        params.setEndpointIdentificationAlgorithm("HTTPS");
+        params.setServerNames(Collections.singletonList(new SNIHostName(host)));
+        tls.setSSLParameters(params);
+        tls.startHandshake();
+        tls.getOutputStream()
+            .write(
+                ("GET /generate_204 HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+                    .getBytes("US-ASCII"));
+        byte[] status = new byte[13];
+        try (DataInputStream response = new DataInputStream(tls.getInputStream())) {
+          response.readFully(status);
+        }
+        if (!new String(status, "US-ASCII").matches("HTTP/1[.]([01]) 204 .*"))
+          throw new IOException();
+        return Math.max(1, (System.nanoTime() - start) / 1000000);
+      }
+    } finally {
+      active.remove(connection);
+    }
+  }
+
+  public void close() {
+    cancelChecks();
+    Process p = child;
+    child = null;
+    if (p != null) {
+      p.destroyForcibly();
+      try {
+        p.waitFor(1, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+}

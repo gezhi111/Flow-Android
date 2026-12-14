@@ -1,0 +1,11 @@
+12-12 02:05:21.236  4752  4774 I FlowCheck: PASS keystore + YAML migration
+12-12 02:05:26.259  4752  4774 I FlowCheck: PASS native core + SOCKS login
+12-12 02:05:29.458  4752  4774 I FlowCheck: PASS UDP outbound
+12-12 02:05:29.468  4752  4774 I FlowCheck: PASS UDP inbound
+12-12 02:05:37.730  4752  4774 I FlowCheck: PASS Home and catalog
+12-12 02:05:45.911  4752  4774 I FlowCheck: PASS VPN established
+12-12 02:05:53.908  4752  4774 I FlowCheck: PASS VPN reconnect
+12-12 02:06:02.752  4752  4774 I FlowCheck: PASS automatic recovery after core exit
+12-12 02:06:03.771  4752  4774 I FlowCheck: PASS VPN stopped
+INSTRUMENTATION_RESULT: status=OK
+INSTRUMENTATION_CODE: -1

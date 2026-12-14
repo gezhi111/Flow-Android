@@ -1,0 +1,28 @@
+time="2026-12-12T10:03:27.758427586+08:00" level=info msg="Start initial configuration in progress"
+time="2026-12-12T10:03:27.758533616+08:00" level=info msg="Geodata Loader mode: memconservative"
+time="2026-12-12T10:03:27.758541087+08:00" level=info msg="Geosite Matcher implementation: succinct"
+time="2026-12-12T10:03:27.758597012+08:00" level=info msg="Initial configuration complete, total time: 0ms"
+configuration file ./out/test/config.yaml test is successful
+time="2026-12-12T10:03:27.868726745+08:00" level=info msg="Start initial configuration in progress"
+time="2026-12-12T10:03:27.868800467+08:00" level=info msg="Geodata Loader mode: memconservative"
+time="2026-12-12T10:03:27.868803481+08:00" level=info msg="Geosite Matcher implementation: succinct"
+time="2026-12-12T10:03:27.868845114+08:00" level=info msg="Initial configuration complete, total time: 0ms"
+configuration file ./out/test/config.yaml test is successful
+time="2026-12-12T10:03:27.891533553+08:00" level=info msg="Start initial configuration in progress"
+time="2026-12-12T10:03:27.891588597+08:00" level=info msg="Geodata Loader mode: memconservative"
+time="2026-12-12T10:03:27.891591671+08:00" level=info msg="Geosite Matcher implementation: succinct"
+time="2026-12-12T10:03:27.891621436+08:00" level=info msg="Initial configuration complete, total time: 0ms"
+relay OK
+Certificate was added to keystore
+Catalog, encryption, feed validation and log tests passed
+127.0.0.1 - - [12/Dec/2026 10:03:30] "GET /ok HTTP/1.1" 200 -
+127.0.0.1 - - [12/Dec/2026 10:03:30] code 403, message Forbidden
+127.0.0.1 - - [12/Dec/2026 10:03:30] "GET /bad HTTP/1.1" 403 -
+127.0.0.1 - - [12/Dec/2026 10:03:30] "GET /redirect HTTP/1.1" 302 -
+HTTPS via Mihomo + local mock SOCKS: 54 ms
+DNS, CIDR, ranking and recovery checks passed
+30 native core start, auth, stop and cleanup cycles passed
+PASS routing mode 0
+PASS routing mode 1
+PASS routing mode 2
+Android JSON/YAML slash escapes passed

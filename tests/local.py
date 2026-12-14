@@ -1,0 +1,39 @@
+import socket,struct,threading,ssl,gzip,subprocess,os,http.server
+os.chdir('out/test')
+ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain('localhost.pem','localhost.key')
+class Handler(http.server.BaseHTTPRequestHandler):
+ def do_GET(self):
+  if self.path=='/ok':
+   self.send_response(200);self.send_header('Content-Encoding','gzip');self.end_headers()
+   self.wfile.write(gzip.compress(b'proxies: []'))
+  elif self.path=='/redirect':
+   self.send_response(302);self.send_header('Location','/ok');self.end_headers()
+  else:self.send_error(403)
+httpd=http.server.HTTPServer(('127.0.0.1',31235),Handler)
+httpd.socket=ctx.wrap_socket(httpd.socket,server_side=True)
+threading.Thread(target=httpd.serve_forever,daemon=True).start()
+listener=socket.socket()
+listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+listener.bind(('127.0.0.1',31234))
+listener.listen()
+def mock():
+ for code in ('204 No Content','503 Unavailable'):
+  with listener.accept()[0] as s:
+   s.settimeout(10)
+   def read(n):
+    data=s.recv(n,socket.MSG_WAITALL);assert len(data)==n;return data
+   assert read(1)==b'\5'
+   read(read(1)[0])
+   s.sendall(b'\5\0')
+   assert read(4)==b'\5\1\0\3'
+   assert read(read(1)[0])==b'www.gstatic.com'
+   assert read(2)==struct.pack('!H',443)
+   s.sendall(b'\5\0\0\1'+bytes(6))
+   with ctx.wrap_socket(s,server_side=True) as tls:
+    req=tls.recv(4096)
+    assert req.startswith(b'GET /generate_204 ')
+    tls.sendall(('HTTP/1.1 '+code+'\r\nConnection: close\r\n\r\n').encode())
+t=threading.Thread(target=mock,daemon=True);t.start()
+subprocess.run(['java','-Djavax.net.ssl.trustStore=out/test/mock.p12','-Djavax.net.ssl.trustStorePassword=localdemo','-cp','out/test:yaml.jar:.deps/json.jar','cn.flow.app.Regression','loopback'],cwd='../..',check=True,timeout=35)
+t.join(2);assert not t.is_alive()

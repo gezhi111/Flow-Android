@@ -1,0 +1,96 @@
+package cn.flow.app;
+
+import java.io.*;
+import java.util.*;
+import javax.crypto.spec.SecretKeySpec;
+
+public class Regression {
+  static void require(boolean ok) {
+    if (!ok) throw new AssertionError();
+  }
+
+  public static void main(String[] args) throws Exception {
+    String a = "  - {name: A, type: socks5, server: 127.0.0.1, port: 31234}\n";
+    String b = a.replace("name: A", "name: B");
+    byte[] doc = ("proxies:\n" + a + b).getBytes();
+    String link = "https://test.invalid/sub?token=secret";
+    for (String url :
+        new String[] {
+          "http://test.invalid",
+          "file:///tmp/1",
+          "https://me@test.invalid/",
+          "https://",
+          "https://x:70000"
+        }) {
+      try {
+        Feed.check(url);
+        throw new AssertionError();
+      } catch (Exception ok) {
+      }
+    }
+    try {
+      Feed.read(new ByteArrayInputStream(new byte[Feed.MAX + 1]));
+      throw new AssertionError();
+    } catch (IOException ok) {
+    }
+    Feed f = new Feed("订阅", link, 1, doc, 1);
+    require(f.replace(("proxies:\n" + b + a).getBytes()).index == 0);
+    try {
+      f.replace("proxies: []".getBytes());
+      throw new AssertionError();
+    } catch (Exception ok) {
+    }
+    require(f.selected().get("name").equals("B"));
+    Catalog cat = new Catalog();
+    cat.feeds.add(f);
+    cat.feeds.add(new Feed("本地", "", 2, doc, 0));
+    cat.current = 1;
+    SecretKeySpec key = new SecretKeySpec(new byte[32], "AES");
+    byte[] enc = cat.seal(key);
+    require(!new String(enc, "ISO-8859-1").contains("secret"));
+    Catalog decoded = Catalog.open(key, enc);
+    require(
+        decoded.current == 1
+            && decoded.feeds.get(0).index == 1
+            && decoded.feeds.get(0).link.equals(link));
+    enc[20] ^= 1;
+    try {
+      Catalog.open(key, enc);
+      throw new AssertionError();
+    } catch (javax.crypto.AEADBadTagException ok) {
+    }
+    for (int i = 0; i < 125; i++) Events.note("test" + i);
+    require(Events.show().split("\n").length == 120);
+    Events.clear();
+    require(Events.show().isEmpty());
+    System.out.println("Catalog, encryption, feed validation and log tests passed");
+    if (args.length == 0) return;
+    byte[] fresh = Feed.download("https://localhost:31235/ok");
+    require(Arrays.equals(fresh, "proxies: []".getBytes()));
+    for (String path : new String[] {"/bad", "/redirect"}) {
+      try {
+        Feed.download("https://localhost:31235" + path);
+        throw new AssertionError();
+      } catch (IOException ok) {
+      }
+    }
+    try (Engine engine =
+        new Engine(new File("out/test"), new File(".deps/mih").getCanonicalPath(), "probe")) {
+      engine.validate(f);
+      Feed invalid = f.replace(("proxies:\n" + a.replace("socks5", "vless")).getBytes());
+      try {
+        engine.validate(invalid);
+        throw new AssertionError();
+      } catch (IOException ok) {
+      }
+      require(!new File("out/test/probe/config.yaml").exists());
+      engine.launch(f.selected());
+      System.out.println("HTTPS via Mihomo + local mock SOCKS: " + engine.measure() + " ms");
+      try {
+        engine.measure();
+        throw new AssertionError();
+      } catch (IOException ok) {
+      }
+    }
+  }
+}
