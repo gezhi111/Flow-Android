@@ -2,13 +2,13 @@
 
 适用于 Android 14 及以上的 ARM64 手机。原生 Java 界面和 Android VpnService，使用开源 Mihomo 与 hev-socks5-tunnel。无账号、内置节点或订阅服务。与 Clash Meta for Android 无隶属关系。
 
-[从源码构建](#构建) · [验证记录](TESTS.md) · [许可证](LICENSE)
+[English](README.en.md) · [版本发布](https://github.com/gezhi111/Flow-Android/releases) · [反馈网络问题](https://github.com/gezhi111/Flow-Android/issues/new?template=network.md) · [从源码构建](#构建) · [验证记录](TESTS.md) · [许可证](LICENSE)
 
 <img src="tests/device/Home.png" alt="Android 14 模拟器上的流舟首页，使用本地测试节点" width="290">
 
 ## 安装与升级
 
-使用前请备份原始配置，断开其他 VPN。安装自行构建的 `Flow.apk`。包名为 `cn.flow.app`。不同签名的安装包不能直接覆盖安装。应用可读取 0.2 的加密目录，首次启动会尝试迁移兼容的 0.1 配置。不要公开订阅地址、UUID 或私钥。
+使用前请备份原始配置，断开其他 VPN。安装自行构建的 `Flow.apk`。包名为 `cn.flow.app`。不同签名的安装包不能直接覆盖安装。卸载会清空本地数据，请先确认原始配置仍然可用。应用可读取 0.2 的加密目录，首次启动会尝试迁移兼容的 0.1 配置。不要公开订阅地址、UUID 或私钥。
 
 1. 打开“配置”，选择“添加订阅”或“导入 YAML”。只支持含顶层 proxies 的 UTF-8 Clash YAML。订阅必须直接返回 HTTPS 200，可用 gzip。不跟随重定向，不接受 Base64 列表、单条分享链接或仅含 proxy-providers 的文件。
 2. 可保存 8 份配置，每份最多 2 MiB 和 500 个兼容节点，合计不超过 6 MiB（包括元数据）。断开后可切换、删除、手动更新订阅。更新时先校验，失败保留原配置。优先按旧节点名和类型选中，未匹配时选第一项，使用前请核对。
