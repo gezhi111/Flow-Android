@@ -58,3 +58,7 @@ The build verifies the signature of `Flow.apk`. Tests need local ports 31233–3
 ## Source and licenses
 
 Flow is distributed under [GPL v3](LICENSE). [bootstrap.sh](bootstrap.sh) verifies the upstream downloads before extraction. Component sources include [Mihomo v1.19.34](https://github.com/MetaCubeX/mihomo/tree/v1.19.34), [hev-socks5-tunnel 2.21.0](https://github.com/heiher/hev-socks5-tunnel/tree/2.21.0) and [SnakeYAML 2.3](https://repo.maven.apache.org/maven2/org/yaml/snakeyaml/2.3/snakeyaml-2.3-sources.jar). See [assets](assets/) for third-party licenses.
+
+## Isolated checks
+
+With JDK 21 and ANDROID_HOME set as above, run `bash bootstrap.sh --tests` and then `bash tests/ci.sh`. This runs host regressions and builds an ARM64 APK with a disposable key in a temporary directory. It checks the signature, alignment, packaged file list, license texts and native library digests. It leaves existing APKs untouched. Device testing is still required.
