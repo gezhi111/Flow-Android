@@ -17,8 +17,9 @@ listener=socket.socket()
 listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
 listener.bind(('127.0.0.1',31234))
 listener.listen()
+errors=[]
 def mock():
- for code in ('204 No Content','503 Unavailable'):
+ for code in ('204 No Content','503 Unavailable',None,'204 No Content'):
   with listener.accept()[0] as s:
    s.settimeout(10)
    def read(n):
@@ -31,9 +32,23 @@ def mock():
    assert read(2)==struct.pack('!H',443)
    s.sendall(b'\5\0\0\1'+bytes(6))
    with ctx.wrap_socket(s,server_side=True) as tls:
-    req=tls.recv(4096)
+    req=b''
+    while b'\r\n\r\n' not in req:
+     chunk=tls.recv(4096)
+     assert chunk and len(req)+len(chunk)<=8192
+     req+=chunk
     assert req.startswith(b'GET /generate_204 ')
-    tls.sendall(('HTTP/1.1 '+code+'\r\nConnection: close\r\n\r\n').encode())
-t=threading.Thread(target=mock,daemon=True);t.start()
-subprocess.run(['java','-Djavax.net.ssl.trustStore=out/test/mock.p12','-Djavax.net.ssl.trustStorePassword=localdemo','-cp','out/test:yaml.jar:.deps/json.jar','cn.flow.app.Regression','loopback'],cwd='../..',check=True,timeout=35)
+    if code is None:
+     # Keep TLS open but do not send HTTP headers; the client must time out.
+     assert tls.recv(1)==b""
+    else:
+     tls.sendall(('HTTP/1.1 '+code+'\r\nConnection: close\r\n\r\n').encode())
+def run_mock():
+ try:
+  mock()
+ except Exception as e:
+  errors.append(e)
+t=threading.Thread(target=run_mock,daemon=True);t.start()
+subprocess.run(['java','-Djavax.net.ssl.trustStore=out/test/mock.p12','-Djavax.net.ssl.trustStorePassword=localdemo','-cp','out/test:yaml.jar:.deps/json.jar','cn.flow.app.Regression','loopback'],cwd='../..',check=True,timeout=80)
 t.join(2);assert not t.is_alive()
+assert not errors, errors

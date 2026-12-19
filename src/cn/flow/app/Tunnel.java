@@ -110,7 +110,6 @@ public final class Tunnel extends VpnService {
     try {
       Policy policy = Prefs.read(this);
       Feed feed = Session.data.active();
-      int seen = monitor.changes;
       boolean first = true;
       while (!cancel) {
         if (!first) {
@@ -127,6 +126,7 @@ public final class Tunnel extends VpnService {
         boolean started = false;
         String error = "内核启动失败，请检查节点";
         try (Engine core = Session.engine("runtime")) {
+          monitor.state.startingEngine();
           core.launch(feed.selected(), policy);
           if (cancel) break;
           if (vpn == null) {
@@ -160,7 +160,6 @@ public final class Tunnel extends VpnService {
           live = core;
           up = true;
           message(policy.mode == 2 ? "直连运行中" : "隧道已启动");
-          seen = monitor.changes;
           long checkAt = android.os.SystemClock.elapsedRealtime() + 60000;
           int misses = 0;
           while (!cancel) {
@@ -173,19 +172,34 @@ public final class Tunnel extends VpnService {
               message("手动重连");
               break;
             }
-            if (policy.retry && seen != monitor.changes) {
-              message("网络已切换");
-              break;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (policy.retry) {
+              NetworkState.Action action = monitor.state.action(now);
+              if (action == NetworkState.Action.RESTART) {
+                message("默认网络已切换或恢复");
+                break;
+              }
+              if (action == NetworkState.Action.WAIT) {
+                // Keep the VPN open and keep processing stop, manual restart and core exit.
+                misses = 0;
+                Thread.sleep(400);
+                continue;
+              }
             }
-            if (policy.retry
-                && policy.health
-                && android.os.SystemClock.elapsedRealtime() >= checkAt) {
+            if (policy.retry && policy.health && now >= checkAt) {
               try {
                 core.measure();
                 misses = 0;
               } catch (Exception failure) {
                 if (cancel) break;
-                Events.note("连通性检查失败");
+                if (requested || monitor.state.action(android.os.SystemClock.elapsedRealtime())
+                    != NetworkState.Action.NORMAL) {
+                  misses = 0;
+                  continue;
+                }
+                Events.note(failure instanceof Engine.ProbeTimeout
+                    ? "连通性检查超时 · " + ((Engine.ProbeTimeout) failure).phase.label
+                    : "连通性检查失败");
                 misses++;
               }
               if (misses >= 2) {

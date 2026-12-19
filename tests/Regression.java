@@ -9,6 +9,17 @@ public class Regression {
     if (!ok) throw new AssertionError();
   }
 
+  static void expectTimeout(Engine engine, Engine.ProbePhase phase, String label) throws Exception {
+    try {
+      engine.measure();
+      throw new AssertionError("Expected timeout at " + phase);
+    } catch (Engine.ProbeTimeout timeout) {
+      require(timeout.phase == phase && label.equals(timeout.getMessage()));
+      require(timeout.getCause() == null && timeout.getSuppressed().length == 0);
+      System.out.println("Probe timeout stage verified: " + phase);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     String a = "  - {name: A, type: socks5, server: 127.0.0.1, port: 31234}\n";
     String b = a.replace("name: A", "name: B");
@@ -90,7 +101,18 @@ public class Regression {
         engine.measure();
         throw new AssertionError();
       } catch (IOException ok) {
+        require(!(ok instanceof Engine.ProbeTimeout));
       }
+      expectTimeout(engine, Engine.ProbePhase.HTTP, "HTTP 响应");
+      require(engine.measure() > 0);
+      System.out.println("HTTPS 204 succeeded again on the same engine after timeout");
+    }
+    try (Engine stalled = new Engine(new File("out/test"),
+        new File("tests/stalled_core.py").getCanonicalPath(), "stalled")) {
+      stalled.launch(f.selected());
+      expectTimeout(stalled, Engine.ProbePhase.LOCAL, "本地代理");
+      expectTimeout(stalled, Engine.ProbePhase.CONNECT, "代理连接");
+      expectTimeout(stalled, Engine.ProbePhase.TLS, "TLS 握手");
     }
   }
 }

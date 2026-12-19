@@ -23,6 +23,8 @@ Flow imports supported node fields only. See [Profile.java](src/cn/flow/app/Prof
 | Rules | Connect directly to up to 64 configured IPv4 CIDRs and proxy the rest. Defaults cover the three private IPv4 ranges. |
 | Direct | Keep the VPN interface but make direct outbound connections. |
 
+On this development branch, a timed-out single latency test or periodic check reports the last stage reached. 本地代理 indicates local proxy login, 代理连接 means waiting for a SOCKS connection reply, TLS 握手 indicates the TLS handshake and HTTP 响应 means waiting for HTTP status. Compare the result with actual browsing before reconnecting. A failed probe alone cannot establish that the entire tunnel is down.
+
 Excluded apps bypass the VPN. Flow itself is excluded to prevent loops. DNS defaults to 1.1.1.1 and requires UDP support. Only IPv4 routes are installed. The app relies on Android for IPv6 handling and offers no permanent kill switch. Traffic may resume directly after a stop or exhausted retries.
 
 Automatic recovery is enabled by default for core failures and default-network switches. The first three restarts wait 1, 4 and 16 seconds in a rolling two-minute window, including manual restarts. Optional connectivity checks are off by default. With recovery and checks enabled, two consecutive failed probes can trigger a restart even if only the test site is down.
