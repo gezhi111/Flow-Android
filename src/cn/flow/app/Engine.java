@@ -112,13 +112,36 @@ final class Engine implements AutoCloseable {
     if (in.readUnsignedShort() != 0x0100) throw new IOException();
   }
 
+  enum ProbePhase {
+    LOCAL("本地代理"), CONNECT("代理连接"), TLS("TLS 握手"), HTTP("HTTP 响应");
+
+    final String label;
+
+    ProbePhase(String label) {
+      this.label = label;
+    }
+  }
+
+  // Only a fixed label escapes this layer, never the node, URL, or exception details.
+  static final class ProbeTimeout extends SocketTimeoutException {
+    private static final long serialVersionUID = 1L;
+    final ProbePhase phase;
+
+    ProbeTimeout(ProbePhase phase) {
+      super(phase.label);
+      this.phase = phase;
+    }
+  }
+
   long measure() throws Exception {
     final String host = "www.gstatic.com";
     if (!alive()) throw new IOException();
     Socket connection = new Socket();
     active.add(connection);
+    ProbePhase phase = ProbePhase.LOCAL;
     try (Socket socket = connection) {
       login(socket);
+      phase = ProbePhase.CONNECT;
       socket.setSoTimeout(8000);
       DataInputStream in = new DataInputStream(socket.getInputStream());
       DataOutputStream out = new DataOutputStream(socket.getOutputStream());
@@ -134,6 +157,7 @@ final class Engine implements AutoCloseable {
       int len = kind == 1 ? 4 : kind == 4 ? 16 : kind == 3 ? in.readUnsignedByte() : 0;
       if (len == 0) throw new IOException();
       in.readFully(new byte[len + 2]);
+      phase = ProbePhase.TLS;
       SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
       try (SSLSocket tls = (SSLSocket) factory.createSocket(socket, host, 443, true)) {
         tls.setSoTimeout(8000);
@@ -142,6 +166,7 @@ final class Engine implements AutoCloseable {
         params.setServerNames(Collections.singletonList(new SNIHostName(host)));
         tls.setSSLParameters(params);
         tls.startHandshake();
+        phase = ProbePhase.HTTP;
         tls.getOutputStream()
             .write(
                 ("GET /generate_204 HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
@@ -154,6 +179,8 @@ final class Engine implements AutoCloseable {
           throw new IOException();
         return Math.max(1, (System.nanoTime() - start) / 1000000);
       }
+    } catch (SocketTimeoutException timeout) {
+      throw new ProbeTimeout(phase);
     } finally {
       active.remove(connection);
     }

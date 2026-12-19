@@ -197,7 +197,9 @@ public final class Tunnel extends VpnService {
                   misses = 0;
                   continue;
                 }
-                Events.note("连通性检查失败");
+                Events.note(failure instanceof Engine.ProbeTimeout
+                    ? "连通性检查超时 · " + ((Engine.ProbeTimeout) failure).phase.label
+                    : "连通性检查失败");
                 misses++;
               }
               if (misses >= 2) {

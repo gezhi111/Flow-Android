@@ -3,7 +3,6 @@ package cn.flow.app;
 import android.content.Context;
 import android.os.*;
 import android.widget.Toast;
-import java.net.SocketTimeoutException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -107,8 +106,8 @@ final class Session {
           try {
             if (running == null) e.launch(feed.selected());
             outcome = "HTTPS 延迟 " + e.measure() + " ms";
-          } catch (SocketTimeoutException ex) {
-            outcome = "HTTPS 测试超时";
+          } catch (Engine.ProbeTimeout ex) {
+            outcome = "HTTPS 测试超时 · " + ex.phase.label;
           } catch (Exception | LinkageError ex) {
             outcome = "测试失败，请检查节点或测试站点";
           } finally {
