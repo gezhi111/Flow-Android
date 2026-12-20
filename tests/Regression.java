@@ -20,6 +20,23 @@ public class Regression {
     }
   }
 
+  static void checkSchedule() {
+    ProbeSchedule schedule = new ProbeSchedule(1000);
+    require(!schedule.due(60999) && schedule.due(61000));
+    Exception timeout = new Engine.ProbeTimeout(Engine.ProbePhase.HTTP);
+    require(!schedule.completed(69000, timeout));
+    require(!schedule.due(83999) && schedule.due(84000));
+    require(!schedule.completed(85000, new Engine.UnexpectedStatus()));
+    require(!schedule.due(144999) && schedule.due(145000));
+    require(!schedule.completed(153000, timeout));
+    require(!schedule.completed(169000, null));
+    require(!schedule.completed(237000, timeout));
+    schedule.interrupted();
+    require(!schedule.completed(260000, timeout));
+    require(schedule.completed(276000, new IOException()));
+    System.out.println("Probe timing, streak reset and consecutive failure checks passed");
+  }
+
   public static void main(String[] args) throws Exception {
     String a = "  - {name: A, type: socks5, server: 127.0.0.1, port: 31234}\n";
     String b = a.replace("name: A", "name: B");
@@ -75,6 +92,7 @@ public class Regression {
     Events.clear();
     require(Events.show().isEmpty());
     System.out.println("Catalog, encryption, feed validation and log tests passed");
+    checkSchedule();
     if (args.length == 0) return;
     byte[] fresh = Feed.download("https://localhost:31235/ok");
     require(Arrays.equals(fresh, "proxies: []".getBytes()));
@@ -97,11 +115,24 @@ public class Regression {
       require(!new File("out/test/probe/config.yaml").exists());
       engine.launch(f.selected());
       System.out.println("HTTPS via Mihomo + local mock SOCKS: " + engine.measure() + " ms");
+      ProbeSchedule schedule = new ProbeSchedule(0);
+      for (int i = 1; i <= 4; i++) {
+        try {
+          engine.measure();
+          throw new AssertionError("Non-204 response counted as latency");
+        } catch (Engine.UnexpectedStatus status) {
+          require(status.getMessage() == null && status.getCause() == null);
+          require(!schedule.completed(i * 60000L, status));
+          require(!schedule.due(i * 60000L + 59999));
+        }
+      }
+      System.out.println("HTTPS 503 twice, 302 and 200 rejected without scheduling a restart");
       try {
         engine.measure();
-        throw new AssertionError();
-      } catch (IOException ok) {
-        require(!(ok instanceof Engine.ProbeTimeout));
+        throw new AssertionError("Invalid status accepted");
+      } catch (IOException error) {
+        require(!(error instanceof Engine.UnexpectedStatus || error instanceof Engine.ProbeTimeout));
+        require(!schedule.completed(300000, error) && schedule.due(315000));
       }
       expectTimeout(engine, Engine.ProbePhase.HTTP, "HTTP 响应");
       require(engine.measure() > 0);

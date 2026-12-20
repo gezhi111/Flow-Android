@@ -106,6 +106,8 @@ final class Session {
           try {
             if (running == null) e.launch(feed.selected());
             outcome = "HTTPS 延迟 " + e.measure() + " ms";
+          } catch (Engine.UnexpectedStatus ex) {
+            outcome = "测速站已响应，未返回 204";
           } catch (Engine.ProbeTimeout ex) {
             outcome = "HTTPS 测试超时 · " + ex.phase.label;
           } catch (Exception | LinkageError ex) {

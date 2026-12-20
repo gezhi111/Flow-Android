@@ -290,7 +290,7 @@ public final class Home extends Activity {
     }
     new AlertDialog.Builder(this)
         .setTitle("开启定时连通检查？")
-        .setMessage("连接时约每分钟访问 www.gstatic.com/generate_204。失败后 15 秒复测，连续两次失败重连。测试站点本身不可用也可能触发重连。")
+        .setMessage("连接时约每分钟访问 www.gstatic.com/generate_204。检查失败后约 15 秒复测，连续两次失败重连。若测速站已返回有效的非 204 最终状态码，则保持连接。仅测速站超时也可能触发重连。")
         .setNegativeButton("取消", null)
         .setPositiveButton(
             "开启",

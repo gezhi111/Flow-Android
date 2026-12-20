@@ -133,6 +133,10 @@ final class Engine implements AutoCloseable {
     }
   }
 
+  static final class UnexpectedStatus extends IOException {
+    private static final long serialVersionUID = 1L;
+  }
+
   long measure() throws Exception {
     final String host = "www.gstatic.com";
     if (!alive()) throw new IOException();
@@ -175,8 +179,9 @@ final class Engine implements AutoCloseable {
         try (DataInputStream response = new DataInputStream(tls.getInputStream())) {
           response.readFully(status);
         }
-        if (!new String(status, "US-ASCII").matches("HTTP/1[.]([01]) 204 .*"))
-          throw new IOException();
+        String prefix = new String(status, "US-ASCII");
+        if (!prefix.matches("HTTP/1[.][01] [2-5][0-9]{2} ")) throw new IOException();
+        if (!prefix.startsWith("204", 9)) throw new UnexpectedStatus();
         return Math.max(1, (System.nanoTime() - start) / 1000000);
       }
     } catch (SocketTimeoutException timeout) {

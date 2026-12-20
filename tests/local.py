@@ -19,7 +19,8 @@ listener.bind(('127.0.0.1',31234))
 listener.listen()
 errors=[]
 def mock():
- for code in ('204 No Content','503 Unavailable',None,'204 No Content'):
+ for code in ('204 No Content','503 Unavailable','503 Unavailable','302 Found','200 OK',
+              '999 Invalid',None,'204 No Content'):
   with listener.accept()[0] as s:
    s.settimeout(10)
    def read(n):

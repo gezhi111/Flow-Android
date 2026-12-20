@@ -160,8 +160,7 @@ public final class Tunnel extends VpnService {
           live = core;
           up = true;
           message(policy.mode == 2 ? "直连运行中" : "隧道已启动");
-          long checkAt = android.os.SystemClock.elapsedRealtime() + 60000;
-          int misses = 0;
+          ProbeSchedule probes = new ProbeSchedule(android.os.SystemClock.elapsedRealtime());
           while (!cancel) {
             if (!core.alive() || !TProxyService.TProxyIsRunning()) {
               message("转发服务中断");
@@ -181,32 +180,35 @@ public final class Tunnel extends VpnService {
               }
               if (action == NetworkState.Action.WAIT) {
                 // Keep the VPN open and keep processing stop, manual restart and core exit.
-                misses = 0;
+                probes.interrupted();
                 Thread.sleep(400);
                 continue;
               }
             }
-            if (policy.retry && policy.health && now >= checkAt) {
+            if (policy.retry && policy.health && probes.due(now)) {
+              Exception failure = null;
               try {
                 core.measure();
-                misses = 0;
-              } catch (Exception failure) {
-                if (cancel) break;
-                if (requested || monitor.state.action(android.os.SystemClock.elapsedRealtime())
-                    != NetworkState.Action.NORMAL) {
-                  misses = 0;
-                  continue;
-                }
-                Events.note(failure instanceof Engine.ProbeTimeout
-                    ? "连通性检查超时 · " + ((Engine.ProbeTimeout) failure).phase.label
-                    : "连通性检查失败");
-                misses++;
+              } catch (Exception e) {
+                failure = e;
               }
-              if (misses >= 2) {
+              if (cancel) break;
+              long finished = android.os.SystemClock.elapsedRealtime();
+              if (requested || monitor.state.action(finished) != NetworkState.Action.NORMAL) {
+                probes.interrupted();
+                continue;
+              }
+              if (failure instanceof Engine.UnexpectedStatus) {
+                Events.note("测速站已响应，未返回 204，保持连接");
+              } else if (failure instanceof Engine.ProbeTimeout) {
+                Events.note("连通性检查超时 · " + ((Engine.ProbeTimeout) failure).phase.label);
+              } else if (failure != null) {
+                Events.note("连通性检查失败");
+              }
+              if (probes.completed(finished, failure)) {
                 message("连续两次检查失败");
                 break;
               }
-              checkAt = android.os.SystemClock.elapsedRealtime() + (misses > 0 ? 15000 : 60000);
             }
             Thread.sleep(400);
           }
