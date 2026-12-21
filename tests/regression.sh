@@ -10,8 +10,9 @@ java -jar .deps/ecj.jar -proc:none -17 -cp yaml.jar:.deps/json.jar:out/test -d o
  keytool -importcert -noprompt -file localhost.pem -keystore mock.p12 -storepass localdemo
 )
 python3 tests/local.py
-java -jar .deps/ecj.jar -proc:none -17 -cp yaml.jar:.deps/json.jar:out/test -d out/test $D/{Results,Recovery,NetworkState}.java tests/{Routing,NetworkStateTest}.java
+java -jar .deps/ecj.jar -proc:none -17 -cp yaml.jar:.deps/json.jar:out/test -d out/test $D/{Results,Recovery,NetworkState}.java tests/{Routing,NetworkStateTest,ProbeRecoveryTest}.java
 java -cp out/test cn.flow.app.NetworkStateTest
+java -cp out/test:yaml.jar:.deps/json.jar cn.flow.app.ProbeRecoveryTest
 java -cp out/test:yaml.jar:.deps/json.jar cn.flow.app.Routing
 python3 tests/routes.py
 java -jar .deps/ecj.jar -proc:none -17 -cp yaml.jar:.deps/json.jar:out/test -d out/test tests/Escapes.java

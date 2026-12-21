@@ -206,8 +206,11 @@ public final class Tunnel extends VpnService {
                 Events.note("连通性检查失败");
               }
               if (probes.completed(finished, failure)) {
-                message("连续两次检查失败");
-                break;
+                if (recovery.allowProbeRestart(finished)) {
+                  message("连续两次检查失败");
+                  break;
+                }
+                Events.note("检查连续失败，重连受限，保留当前隧道");
               }
             }
             Thread.sleep(400);

@@ -24,8 +24,10 @@ final class ProbeSchedule {
   boolean completed(long now, Exception failure) {
     boolean failed = failure != null && !(failure instanceof Engine.UnexpectedStatus);
     boolean restart = previousFailure && failed;
-    previousFailure = failed;
-    next = now + (failed ? RETRY_MS : NORMAL_MS);
+    // Consume a pair even if the session defers the restart. A new decision
+    // requires a normal interval and a fresh pair, not every subsequent miss.
+    previousFailure = failed && !restart;
+    next = now + (previousFailure ? RETRY_MS : NORMAL_MS);
     return restart;
   }
 }
