@@ -137,6 +137,25 @@ final class Engine implements AutoCloseable {
     private static final long serialVersionUID = 1L;
   }
 
+  // SO_TIMEOUT applies to each read. Fragments must share one status-prefix budget.
+  private static String readStatusPrefix(SSLSocket tls) throws IOException {
+    byte[] status = new byte[13];
+    InputStream response = tls.getInputStream();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+    int offset = 0;
+    while (offset < status.length) {
+      long left = deadline - System.nanoTime();
+      if (left <= 0) throw new SocketTimeoutException();
+      // Round up because a zero socket timeout means an unlimited wait.
+      tls.setSoTimeout((int) (1 + TimeUnit.NANOSECONDS.toMillis(left - 1)));
+      int n = response.read(status, offset, status.length - offset);
+      if (deadline - System.nanoTime() <= 0) throw new SocketTimeoutException();
+      if (n < 0) throw new EOFException();
+      offset += n;
+    }
+    return new String(status, "US-ASCII");
+  }
+
   long measure() throws Exception {
     return measure(null);
   }
@@ -180,11 +199,7 @@ final class Engine implements AutoCloseable {
             .write(
                 ("GET /generate_204 HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
                     .getBytes("US-ASCII"));
-        byte[] status = new byte[13];
-        try (DataInputStream response = new DataInputStream(tls.getInputStream())) {
-          response.readFully(status);
-        }
-        String prefix = new String(status, "US-ASCII");
+        String prefix = readStatusPrefix(tls);
         if (!prefix.matches("HTTP/1[.][01] [2-5][0-9]{2} ")) throw new IOException();
         if (!prefix.startsWith("204", 9)) throw new UnexpectedStatus();
         return Math.max(1, (System.nanoTime() - start) / 1000000);

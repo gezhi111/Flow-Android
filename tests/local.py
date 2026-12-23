@@ -1,4 +1,5 @@
 import socket,struct,threading,ssl,gzip,subprocess,os,http.server
+import time
 os.chdir('out/test')
 ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain('localhost.pem','localhost.key')
@@ -20,7 +21,7 @@ listener.listen()
 errors=[]
 def mock():
  for code in ('204 No Content','503 Unavailable','503 Unavailable','302 Found','200 OK',
-              '999 Invalid',None,'204 No Content','handoff','204 No Content'):
+              '999 Invalid',None,'204 No Content','slow','split','handoff','204 No Content'):
   with listener.accept()[0] as s:
    s.settimeout(10)
    def read(n):
@@ -39,7 +40,22 @@ def mock():
      assert chunk and len(req)+len(chunk)<=8192
      req+=chunk
     assert req.startswith(b'GET /generate_204 ')
-    if code == 'handoff':
+    if code == 'slow':
+     # Each gap is shorter than eight seconds. The whole prefix would take ten.
+     tls.sendall(b'HTTP')
+     time.sleep(5)
+     tls.sendall(b'/1.1 ')
+     tls.settimeout(5)
+     try:
+      assert tls.recv(1)==b""
+     except socket.timeout:
+      tls.sendall(b'204 OK\r\n\r\n')
+      raise AssertionError("Partial status extended the HTTP deadline")
+    elif code == 'split':
+     tls.sendall(b'HTTP/1.')
+     time.sleep(0.1)
+     tls.sendall(b'1 204 OK\r\n\r\n')
+    elif code == 'handoff':
      # Signal only after the entire request arrives. Never send HTTP headers.
      with open('handoff.ready','x'):
       pass
