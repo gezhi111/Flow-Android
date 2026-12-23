@@ -181,7 +181,8 @@ public class Regression {
         throw new AssertionError("Late fragmented status accepted");
       } catch (Engine.ProbeTimeout timeout) {
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        require(timeout.phase == Engine.ProbePhase.HTTP && elapsed >= 7900);
+        // Include TLS cleanup. The peer withholds the rest until second 11.
+        require(timeout.phase == Engine.ProbePhase.HTTP && elapsed >= 7900 && elapsed < 10000);
         require(wifi.action(elapsed) == NetworkState.Action.NORMAL);
         System.out.println("Slow HTTP prefix timed out after " + elapsed + " ms");
       }

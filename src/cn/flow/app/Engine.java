@@ -199,7 +199,18 @@ final class Engine implements AutoCloseable {
             .write(
                 ("GET /generate_204 HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
                     .getBytes("US-ASCII"));
-        String prefix = readStatusPrefix(tls);
+        String prefix;
+        try {
+          prefix = readStatusPrefix(tls);
+        } catch (SocketTimeoutException timeout) {
+          // Closing TLS can wait for more input from the stalled peer. This
+          // probe owns a one-use transport, so abort it before TLS cleanup.
+          try {
+            connection.close();
+          } catch (IOException ignored) {
+          }
+          throw timeout;
+        }
         if (!prefix.matches("HTTP/1[.][01] [2-5][0-9]{2} ")) throw new IOException();
         if (!prefix.startsWith("204", 9)) throw new UnexpectedStatus();
         return Math.max(1, (System.nanoTime() - start) / 1000000);
