@@ -20,7 +20,7 @@ listener.listen()
 errors=[]
 def mock():
  for code in ('204 No Content','503 Unavailable','503 Unavailable','302 Found','200 OK',
-              '999 Invalid',None,'204 No Content'):
+              '999 Invalid',None,'204 No Content','handoff','204 No Content'):
   with listener.accept()[0] as s:
    s.settimeout(10)
    def read(n):
@@ -39,7 +39,12 @@ def mock():
      assert chunk and len(req)+len(chunk)<=8192
      req+=chunk
     assert req.startswith(b'GET /generate_204 ')
-    if code is None:
+    if code == 'handoff':
+     # Signal only after the entire request arrives. Never send HTTP headers.
+     with open('handoff.ready','x'):
+      pass
+     assert tls.recv(1)==b""
+    elif code is None:
      # Keep TLS open but do not send HTTP headers; the client must time out.
      assert tls.recv(1)==b""
     else:

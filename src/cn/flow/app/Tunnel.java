@@ -188,7 +188,7 @@ public final class Tunnel extends VpnService {
             if (policy.retry && policy.health && probes.due(now)) {
               Exception failure = null;
               try {
-                core.measure();
+                core.measure(monitor.state);
               } catch (Exception e) {
                 failure = e;
               }

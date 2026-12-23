@@ -1,7 +1,10 @@
 package cn.flow.app;
 
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.*;
 import javax.crypto.spec.SecretKeySpec;
 
 public class Regression {
@@ -35,6 +38,39 @@ public class Regression {
     require(!schedule.completed(260000, timeout));
     require(schedule.completed(276000, new IOException()));
     System.out.println("Probe timing, streak reset and consecutive failure checks passed");
+  }
+
+  static void checkHandoff(Engine engine) throws Exception {
+    NetworkState<String> state = new NetworkState<>();
+    state.available("wifi", 0);
+    Path ready = Path.of("out/test/handoff.ready");
+    Files.deleteIfExists(ready);
+    FutureTask<Long> probe = new FutureTask<>(() -> engine.measure(state));
+    new Thread(probe, "handoff-test").start();
+    try {
+      long start = System.nanoTime();
+      while (!Files.exists(ready)) {
+        require(!probe.isDone() && System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+        Thread.sleep(10);
+      }
+      require(!probe.isDone());
+      long switched = System.nanoTime();
+      state.available("mobile", 1000);
+      try {
+        probe.get(2, TimeUnit.SECONDS);
+        throw new AssertionError("Stalled request returned a latency");
+      } catch (ExecutionException e) {
+        require(e.getCause() instanceof IOException && !(e.getCause() instanceof Engine.ProbeTimeout));
+      }
+      long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - switched);
+      require(elapsed < 2000 && state.action(2499) == NetworkState.Action.WAIT);
+      require(state.action(2500) == NetworkState.Action.RESTART);
+      require(engine.measure() > 0);
+      System.out.println("Handoff cancelled stalled HTTPS probe in " + elapsed
+          + " ms; manual HTTPS 204 still works");
+    } finally {
+      Files.deleteIfExists(ready);
+    }
   }
 
   public static void main(String[] args) throws Exception {
@@ -137,6 +173,7 @@ public class Regression {
       expectTimeout(engine, Engine.ProbePhase.HTTP, "HTTP 响应");
       require(engine.measure() > 0);
       System.out.println("HTTPS 204 succeeded again on the same engine after timeout");
+      checkHandoff(engine);
     }
     try (Engine stalled = new Engine(new File("out/test"),
         new File("tests/stalled_core.py").getCanonicalPath(), "stalled")) {

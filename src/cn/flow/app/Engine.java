@@ -138,12 +138,17 @@ final class Engine implements AutoCloseable {
   }
 
   long measure() throws Exception {
+    return measure(null);
+  }
+
+  long measure(NetworkState<?> network) throws Exception {
     final String host = "www.gstatic.com";
     if (!alive()) throw new IOException();
     Socket connection = new Socket();
     active.add(connection);
     ProbePhase phase = ProbePhase.LOCAL;
     try (Socket socket = connection) {
+      if (network != null && !network.beginProbe(socket)) throw new IOException();
       login(socket);
       phase = ProbePhase.CONNECT;
       socket.setSoTimeout(8000);
@@ -187,6 +192,7 @@ final class Engine implements AutoCloseable {
     } catch (SocketTimeoutException timeout) {
       throw new ProbeTimeout(phase);
     } finally {
+      if (network != null) network.endProbe(connection);
       active.remove(connection);
     }
   }
