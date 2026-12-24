@@ -68,3 +68,5 @@ Flow is distributed under [GPL v3](LICENSE). [bootstrap.sh](bootstrap.sh) verifi
 ## Isolated checks
 
 With JDK 21 and ANDROID_HOME set as above, run `bash bootstrap.sh --tests` and then `bash tests/ci.sh`. This runs host regressions and builds an ARM64 APK with a disposable key in a temporary directory. It checks the signature, alignment, packaged file list, license texts and native library digests. It leaves existing APKs untouched. Device testing is still required.
+
+Run `FLOW_SOAK_SECONDS=300 bash tests/regression.sh` to keep one TCP stream active and another idle for five minutes before a simulated HTTPS timeout. Both original streams must still carry data after the timeout and after the next successful probe. This test uses only local loopback services.

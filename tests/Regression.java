@@ -175,19 +175,7 @@ public class Regression {
       System.out.println("HTTPS 204 succeeded again on the same engine after timeout");
       NetworkState<String> wifi = new NetworkState<>();
       wifi.available("wifi", 0);
-      long start = System.nanoTime();
-      try {
-        engine.measure(wifi);
-        throw new AssertionError("Late fragmented status accepted");
-      } catch (Engine.ProbeTimeout timeout) {
-        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        // Include TLS cleanup. The peer withholds the rest until second 11.
-        require(timeout.phase == Engine.ProbePhase.HTTP && elapsed >= 7900 && elapsed < 10000);
-        require(wifi.action(elapsed) == NetworkState.Action.NORMAL);
-        System.out.println("Slow HTTP prefix timed out after " + elapsed + " ms");
-      }
-      require(engine.measure(wifi) > 0);
-      System.out.println("Timely split 204 succeeded without an engine or network change");
+      PersistentRelay.check(engine, wifi);
       checkHandoff(engine);
     }
     try (Engine stalled = new Engine(new File("out/test"),

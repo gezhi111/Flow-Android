@@ -86,6 +86,8 @@ bash build.sh
 
 完成上方带 `--tests` 的依赖下载后，使用 Python 3、OpenSSL 和 JDK 运行 `bash tests/regression.sh`。请保持本机 31233 至 31238 端口空闲。测试使用本机模拟服务，一次性证书仅用于测试进程，不会修改系统信任设置。
 
+运行 `FLOW_SOAK_SECONDS=300 bash tests/regression.sh` 可在模拟测速超时前先保持两条 TCP 连接 5 分钟，分别检查持续传输和空闲后恢复传输。详见[长连接测试](TESTS.md#测速超时期间的-tcp-长连接)。
+
 部分 Android 与 Linux 环境限制读取 netlink 接口。为兼容直连 UDP，内核子进程使用 DISABLE_LOOPBACK_DETECTOR=true，避免通过枚举接口做回环判断。VPN 明确排除本应用，配置最前面拒绝回环地址上指向当前本机监听端口的连接及目的地址 0.0.0.0。此设计依赖 Android 的应用排除机制，不能把这套运行参数直接套到其他透明代理环境。
 
 可选设备测试仅适用于干净的测试模拟器。先按以上方式配置好绝对路径 SDK 和签名环境变量。运行 `bash tests/device/x86.sh` 生成测试架构包，然后在 out/emulator 子目录用 `bash tests/device/build.sh` 和 `bash tests/device/run.sh`。脚本使用 adb 在一次性模拟器上授予 VPN 测试权限，创建本地假节点。设备测试包独立于手机 APK，不应安装到日常手机。测试结论详见 TESTS.md。
