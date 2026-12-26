@@ -4,7 +4,10 @@ package cn.flow.app;
 final class ProbeSchedule {
   private static final long NORMAL_MS = 60000;
   private static final long RETRY_MS = 15000;
-  private boolean previousFailure;
+  enum Action { NORMAL, RETRY, KEEP_AFTER_HTTP_TIMEOUTS, REQUEST_RESTART }
+  private enum Failure { NONE, HTTP_TIMEOUT, OTHER }
+
+  private Failure previous = Failure.NONE;
   private long next;
 
   ProbeSchedule(long now) {
@@ -16,18 +19,35 @@ final class ProbeSchedule {
   }
 
   void interrupted() {
-    previousFailure = false;
+    previous = Failure.NONE;
   }
 
-  // A final HTTP status over verified TLS breaks the failure streak, even when
-  // the endpoint did not return the 204 required for a valid latency sample.
-  boolean completed(long now, Exception failure) {
-    boolean failed = failure != null && !(failure instanceof Engine.UnexpectedStatus);
-    boolean restart = previousFailure && failed;
-    // Consume a pair even if the session defers the restart. A new decision
-    // requires a normal interval and a fresh pair, not every subsequent miss.
-    previousFailure = failed && !restart;
-    next = now + (previousFailure ? RETRY_MS : NORMAL_MS);
-    return restart;
+  private static Failure classify(Exception failure) {
+    if (failure == null || failure instanceof Engine.UnexpectedStatus) return Failure.NONE;
+    if (failure instanceof Engine.ProbeTimeout
+        && ((Engine.ProbeTimeout) failure).phase == Engine.ProbePhase.HTTP) {
+      return Failure.HTTP_TIMEOUT;
+    }
+    return Failure.OTHER;
+  }
+
+  Action completed(long now, Exception failure) {
+    Failure current = classify(failure);
+    Failure first = previous;
+    // Consume the pair even if the session defers a restart.
+    previous = Failure.NONE;
+    next = now + NORMAL_MS;
+    if (current == Failure.NONE) return Action.NORMAL;
+    if (first == Failure.NONE) {
+      previous = current;
+      next = now + RETRY_MS;
+      return Action.RETRY;
+    }
+    // Both checks completed verified TLS to the same endpoint. Slow HTTP
+    // responses alone are weak evidence for tearing down unrelated streams.
+    if (first == Failure.HTTP_TIMEOUT && current == Failure.HTTP_TIMEOUT) {
+      return Action.KEEP_AFTER_HTTP_TIMEOUTS;
+    }
+    return Action.REQUEST_RESTART;
   }
 }

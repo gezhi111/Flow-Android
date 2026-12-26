@@ -43,8 +43,8 @@ def echo_stream(s):
 
 def mock():
  for code in ('204 No Content','503 Unavailable','503 Unavailable','302 Found','200 OK',
-              '999 Invalid',None,'204 No Content','slow','split','handoff','204 No Content'):
-  if code == 'slow':
+              '999 Invalid',None,'204 No Content','silent','slow','split','handoff','204 No Content'):
+  if code == 'silent':
    # Accept exactly two echo streams. Any reconnect breaks the HTTPS sequence.
    for _ in range(2):
     worker=threading.Thread(target=echo_stream,args=(listener.accept()[0],),daemon=True)
@@ -87,7 +87,7 @@ def mock():
      with open('handoff.ready','x'):
       pass
      assert tls.recv(1)==b""
-    elif code is None:
+    elif code is None or code == 'silent':
      # Keep TLS open but do not send HTTP headers; the client must time out.
      assert tls.recv(1)==b""
     else:
@@ -98,7 +98,7 @@ def run_mock():
  except Exception as e:
   errors.append(e)
 t=threading.Thread(target=run_mock,daemon=True);t.start()
-subprocess.run(['java','-Djavax.net.ssl.trustStore=out/test/mock.p12','-Djavax.net.ssl.trustStorePassword=localdemo','-cp','out/test:yaml.jar:.deps/json.jar','cn.flow.app.Regression','loopback'],cwd='../..',check=True,timeout=80+soak)
+subprocess.run(['java','-Djavax.net.ssl.trustStore=out/test/mock.p12','-Djavax.net.ssl.trustStorePassword=localdemo','-cp','out/test:yaml.jar:.deps/json.jar','cn.flow.app.Regression','loopback'],cwd='../..',check=True,timeout=95+soak)
 t.join(2);assert not t.is_alive()
 assert len(streams)==2
 for worker in streams:

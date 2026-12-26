@@ -205,7 +205,10 @@ public final class Tunnel extends VpnService {
               } else if (failure != null) {
                 Events.note("连通性检查失败");
               }
-              if (probes.completed(finished, failure)) {
+              ProbeSchedule.Action decision = probes.completed(finished, failure);
+              if (decision == ProbeSchedule.Action.KEEP_AFTER_HTTP_TIMEOUTS) {
+                Events.note("两次 HTTP 响应超时，保留当前隧道");
+              } else if (decision == ProbeSchedule.Action.REQUEST_RESTART) {
                 if (recovery.allowProbeRestart(finished)) {
                   message("连续两次检查失败");
                   break;

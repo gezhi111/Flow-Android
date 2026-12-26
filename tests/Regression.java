@@ -1,5 +1,7 @@
 package cn.flow.app;
 
+import static cn.flow.app.ProbeSchedule.Action.*;
+
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,16 +29,16 @@ public class Regression {
     ProbeSchedule schedule = new ProbeSchedule(1000);
     require(!schedule.due(60999) && schedule.due(61000));
     Exception timeout = new Engine.ProbeTimeout(Engine.ProbePhase.HTTP);
-    require(!schedule.completed(69000, timeout));
+    require(schedule.completed(69000, timeout) == RETRY);
     require(!schedule.due(83999) && schedule.due(84000));
-    require(!schedule.completed(85000, new Engine.UnexpectedStatus()));
+    require(schedule.completed(85000, new Engine.UnexpectedStatus()) == NORMAL);
     require(!schedule.due(144999) && schedule.due(145000));
-    require(!schedule.completed(153000, timeout));
-    require(!schedule.completed(169000, null));
-    require(!schedule.completed(237000, timeout));
+    require(schedule.completed(153000, timeout) == RETRY);
+    require(schedule.completed(169000, null) == NORMAL);
+    require(schedule.completed(237000, timeout) == RETRY);
     schedule.interrupted();
-    require(!schedule.completed(260000, timeout));
-    require(schedule.completed(276000, new IOException()));
+    require(schedule.completed(260000, timeout) == RETRY);
+    require(schedule.completed(276000, new IOException()) == REQUEST_RESTART);
     System.out.println("Probe timing, streak reset and consecutive failure checks passed");
   }
 
@@ -158,7 +160,7 @@ public class Regression {
           throw new AssertionError("Non-204 response counted as latency");
         } catch (Engine.UnexpectedStatus status) {
           require(status.getMessage() == null && status.getCause() == null);
-          require(!schedule.completed(i * 60000L, status));
+          require(schedule.completed(i * 60000L, status) == NORMAL);
           require(!schedule.due(i * 60000L + 59999));
         }
       }
@@ -168,7 +170,7 @@ public class Regression {
         throw new AssertionError("Invalid status accepted");
       } catch (IOException error) {
         require(!(error instanceof Engine.UnexpectedStatus || error instanceof Engine.ProbeTimeout));
-        require(!schedule.completed(300000, error) && schedule.due(315000));
+        require(schedule.completed(300000, error) == RETRY && schedule.due(315000));
       }
       expectTimeout(engine, Engine.ProbePhase.HTTP, "HTTP 响应");
       require(engine.measure() > 0);

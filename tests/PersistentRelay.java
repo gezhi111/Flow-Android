@@ -41,14 +41,16 @@ final class PersistentRelay {
     require(in.readInt() == seq);
   }
 
-  private static long slowProbe(Engine engine, NetworkState<String> wifi) throws Exception {
+  private static Engine.ProbeTimeout slowProbe(Engine engine, NetworkState<String> wifi) throws Exception {
     long start = System.nanoTime();
     try {
       engine.measure(wifi);
       throw new AssertionError("Late fragmented status accepted");
     } catch (Engine.ProbeTimeout timeout) {
       require(timeout.phase == Engine.ProbePhase.HTTP);
-      return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+      long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+      require(elapsed >= 7900 && elapsed < 10000);
+      return timeout;
     }
   }
 
@@ -67,28 +69,39 @@ final class PersistentRelay {
         if (seconds > 0) Thread.sleep(1000);
       } while (System.nanoTime() - opened < TimeUnit.SECONDS.toNanos(seconds));
 
-      FutureTask<Long> probe = new FutureTask<>(() -> slowProbe(engine, wifi));
-      long start = System.nanoTime();
-      new Thread(probe, "slow-response-test").start();
-      int before = seq;
-      while (!probe.isDone()) {
-        require(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10));
-        active.echo(++seq);
-        Thread.sleep(250);
+      ProbeSchedule schedule = new ProbeSchedule(0);
+      long now = 60000;
+      for (int attempt = 1; attempt <= 2; attempt++) {
+        require(schedule.due(now));
+        FutureTask<Engine.ProbeTimeout> probe = new FutureTask<>(() -> slowProbe(engine, wifi));
+        long start = System.nanoTime();
+        new Thread(probe, "slow-response-test").start();
+        int before = seq;
+        while (!probe.isDone()) {
+          require(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10));
+          active.echo(++seq);
+          Thread.sleep(250);
+        }
+        Engine.ProbeTimeout failure = probe.get();
+        now += TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        require(engine.alive() && wifi.action(now) == NetworkState.Action.NORMAL);
+        require(seq - before >= 2);
+        System.out.println("HTTP timeout " + attempt + ": " + (seq - before) + " concurrent echoes");
+        ProbeSchedule.Action expected = attempt == 1
+            ? ProbeSchedule.Action.RETRY : ProbeSchedule.Action.KEEP_AFTER_HTTP_TIMEOUTS;
+        require(schedule.completed(now, failure) == expected);
+        // Advance only the scheduling clock. The sockets and timeout waits are real.
+        now += attempt == 1 ? 15000 : 60000;
+        require(!schedule.due(now - 1) && schedule.due(now));
       }
-      long elapsed = probe.get();
-      require(elapsed >= 7900 && elapsed < 10000 && seq - before >= 2);
-      require(engine.alive() && wifi.action(elapsed) == NetworkState.Action.NORMAL);
-      int concurrent = seq - before;
       active.echo(++seq);
       idle.echo(-2);
       long held = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - opened);
-      System.out.println("Slow HTTP timeout observed after " + elapsed + " ms; "
-          + concurrent + " concurrent echoes");
       require(engine.measure(wifi) > 0);
+      require(schedule.completed(now, null) == ProbeSchedule.Action.NORMAL);
       active.echo(++seq);
       idle.echo(-3);
-      System.out.println("Active and idle TCP streams survived timeout and split 204; "
+      System.out.println("Active and idle TCP streams survived two timeouts and split 204; "
           + seq + " active echoes, idle gap " + held + " ms");
     }
   }
