@@ -23,9 +23,19 @@ Flow imports supported node fields only. See [Profile.java](src/cn/flow/app/Prof
 | Rules | Connect directly to up to 64 configured IPv4 CIDRs and proxy the rest. Defaults cover the three private IPv4 ranges. |
 | Direct | Keep the VPN interface but make direct outbound connections. |
 
+On this development branch, a timed-out single latency test or periodic check reports the last stage reached. 本地代理 indicates local proxy login, 代理连接 means waiting for a SOCKS connection reply, TLS 握手 indicates the TLS handshake and HTTP 响应 means waiting for HTTP status. Compare the result with actual browsing before reconnecting. A failed probe alone cannot establish that the entire tunnel is down.
+
+Fragments of the HTTP status prefix share one eight-second read deadline. The proxy connection and TLS handshake take additional time, so a complete probe can take longer.
+
 Excluded apps bypass the VPN. Flow itself is excluded to prevent loops. DNS defaults to 1.1.1.1 and requires UDP support. Only IPv4 routes are installed. The app relies on Android for IPv6 handling and offers no permanent kill switch. Traffic may resume directly after a stop or exhausted retries.
 
-Automatic recovery is enabled by default for core failures and default-network switches. The first three restarts wait 1, 4 and 16 seconds in a rolling two-minute window, including manual restarts. Optional connectivity checks are off by default. With recovery and checks enabled, two consecutive failed probes can trigger a restart even if only the test site is down.
+Automatic recovery is enabled by default for core failures and default-network switches. The first three restarts wait 1, 4 and 16 seconds in a rolling two-minute window, including manual restarts. Optional connectivity checks are off by default. On this branch only HTTP 204 counts as a latency sample. Another final HTTP status over verified TLS, such as 302 or 503, clears the failure streak and keeps the tunnel running. Flow does not follow redirects. The next check runs about a minute later. Transport failures, timeouts and malformed responses trigger a retry after about 15 seconds.
+
+If both attempts complete TLS but time out during the HTTP response stage, Flow keeps the tunnel open and checks again in about a minute. Neither attempt yields a latency sample. If an outage consistently presents this way, these checks alone will not restart the core. Check actual browsing and reconnect manually if needed.
+
+Other pairs of consecutive failures, including mixed timeout stages, can still request a restart. Within a VPN session, probe-triggered restarts must be at least five minutes apart. If the cooldown is active or the shared retry budget is exhausted, Flow keeps the tunnel open and checks again after about a minute. Each restart decision requires a fresh pair of failures. Manual restarts, network changes and core exits remain subject to the existing two-minute limit only. A probe site outage can still cause a false alarm, and the cooldown can delay recovery from a real outage.
+
+When Android reports that the default network has changed or disappeared, Flow cancels the previous network's periodic check and clears the failure streak. After a switch or a return, automatic recovery waits for the default network to remain unchanged for at least 1.5 seconds.
 
 Profiles and subscription URLs use AES-GCM with an Android Keystore key. Subscriptions are fetched directly. The core temporarily reads plaintext in private storage. Abnormal exits can leave files behind. Events stay in memory. For [network reports](https://github.com/gezhi111/Flow-Android/issues/new?template=network.md), omit addresses, credentials, subscriptions, device identifiers and raw logs.
 
@@ -62,3 +72,5 @@ Flow is distributed under [GPL v3](LICENSE). [bootstrap.sh](bootstrap.sh) verifi
 ## Isolated checks
 
 With JDK 21 and ANDROID_HOME set as above, run `bash bootstrap.sh --tests` and then `bash tests/ci.sh`. This runs host regressions and builds an ARM64 APK with a disposable key in a temporary directory. It checks the signature, alignment, packaged file list, license texts and native library digests. It leaves existing APKs untouched. Device testing is still required.
+
+Run `FLOW_SOAK_SECONDS=300 bash tests/regression.sh` to keep one TCP stream active and another idle for five minutes before a simulated HTTPS timeout. Both original streams must still carry data after the timeout and after the next successful probe. This test uses only local loopback services.

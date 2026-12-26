@@ -1,12 +1,78 @@
 package cn.flow.app;
 
+import static cn.flow.app.ProbeSchedule.Action.*;
+
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.*;
 import javax.crypto.spec.SecretKeySpec;
 
 public class Regression {
   static void require(boolean ok) {
     if (!ok) throw new AssertionError();
+  }
+
+  static void expectTimeout(Engine engine, Engine.ProbePhase phase, String label) throws Exception {
+    try {
+      engine.measure();
+      throw new AssertionError("Expected timeout at " + phase);
+    } catch (Engine.ProbeTimeout timeout) {
+      require(timeout.phase == phase && label.equals(timeout.getMessage()));
+      require(timeout.getCause() == null && timeout.getSuppressed().length == 0);
+      System.out.println("Probe timeout stage verified: " + phase);
+    }
+  }
+
+  static void checkSchedule() {
+    ProbeSchedule schedule = new ProbeSchedule(1000);
+    require(!schedule.due(60999) && schedule.due(61000));
+    Exception timeout = new Engine.ProbeTimeout(Engine.ProbePhase.HTTP);
+    require(schedule.completed(69000, timeout) == RETRY);
+    require(!schedule.due(83999) && schedule.due(84000));
+    require(schedule.completed(85000, new Engine.UnexpectedStatus()) == NORMAL);
+    require(!schedule.due(144999) && schedule.due(145000));
+    require(schedule.completed(153000, timeout) == RETRY);
+    require(schedule.completed(169000, null) == NORMAL);
+    require(schedule.completed(237000, timeout) == RETRY);
+    schedule.interrupted();
+    require(schedule.completed(260000, timeout) == RETRY);
+    require(schedule.completed(276000, new IOException()) == REQUEST_RESTART);
+    System.out.println("Probe timing, streak reset and consecutive failure checks passed");
+  }
+
+  static void checkHandoff(Engine engine) throws Exception {
+    NetworkState<String> state = new NetworkState<>();
+    state.available("wifi", 0);
+    Path ready = Path.of("out/test/handoff.ready");
+    Files.deleteIfExists(ready);
+    FutureTask<Long> probe = new FutureTask<>(() -> engine.measure(state));
+    new Thread(probe, "handoff-test").start();
+    try {
+      long start = System.nanoTime();
+      while (!Files.exists(ready)) {
+        require(!probe.isDone() && System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+        Thread.sleep(10);
+      }
+      require(!probe.isDone());
+      long switched = System.nanoTime();
+      state.available("mobile", 1000);
+      try {
+        probe.get(2, TimeUnit.SECONDS);
+        throw new AssertionError("Stalled request returned a latency");
+      } catch (ExecutionException e) {
+        require(e.getCause() instanceof IOException && !(e.getCause() instanceof Engine.ProbeTimeout));
+      }
+      long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - switched);
+      require(elapsed < 2000 && state.action(2499) == NetworkState.Action.WAIT);
+      require(state.action(2500) == NetworkState.Action.RESTART);
+      require(engine.measure() > 0);
+      System.out.println("Handoff cancelled stalled HTTPS probe in " + elapsed
+          + " ms; manual HTTPS 204 still works");
+    } finally {
+      Files.deleteIfExists(ready);
+    }
   }
 
   public static void main(String[] args) throws Exception {
@@ -64,6 +130,7 @@ public class Regression {
     Events.clear();
     require(Events.show().isEmpty());
     System.out.println("Catalog, encryption, feed validation and log tests passed");
+    checkSchedule();
     if (args.length == 0) return;
     byte[] fresh = Feed.download("https://localhost:31235/ok");
     require(Arrays.equals(fresh, "proxies: []".getBytes()));
@@ -86,11 +153,39 @@ public class Regression {
       require(!new File("out/test/probe/config.yaml").exists());
       engine.launch(f.selected());
       System.out.println("HTTPS via Mihomo + local mock SOCKS: " + engine.measure() + " ms");
+      ProbeSchedule schedule = new ProbeSchedule(0);
+      for (int i = 1; i <= 4; i++) {
+        try {
+          engine.measure();
+          throw new AssertionError("Non-204 response counted as latency");
+        } catch (Engine.UnexpectedStatus status) {
+          require(status.getMessage() == null && status.getCause() == null);
+          require(schedule.completed(i * 60000L, status) == NORMAL);
+          require(!schedule.due(i * 60000L + 59999));
+        }
+      }
+      System.out.println("HTTPS 503 twice, 302 and 200 rejected without scheduling a restart");
       try {
         engine.measure();
-        throw new AssertionError();
-      } catch (IOException ok) {
+        throw new AssertionError("Invalid status accepted");
+      } catch (IOException error) {
+        require(!(error instanceof Engine.UnexpectedStatus || error instanceof Engine.ProbeTimeout));
+        require(schedule.completed(300000, error) == RETRY && schedule.due(315000));
       }
+      expectTimeout(engine, Engine.ProbePhase.HTTP, "HTTP 响应");
+      require(engine.measure() > 0);
+      System.out.println("HTTPS 204 succeeded again on the same engine after timeout");
+      NetworkState<String> wifi = new NetworkState<>();
+      wifi.available("wifi", 0);
+      PersistentRelay.check(engine, wifi);
+      checkHandoff(engine);
+    }
+    try (Engine stalled = new Engine(new File("out/test"),
+        new File("tests/stalled_core.py").getCanonicalPath(), "stalled")) {
+      stalled.launch(f.selected());
+      expectTimeout(stalled, Engine.ProbePhase.LOCAL, "本地代理");
+      expectTimeout(stalled, Engine.ProbePhase.CONNECT, "代理连接");
+      expectTimeout(stalled, Engine.ProbePhase.TLS, "TLS 握手");
     }
   }
 }

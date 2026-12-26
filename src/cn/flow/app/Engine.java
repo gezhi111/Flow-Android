@@ -112,13 +112,64 @@ final class Engine implements AutoCloseable {
     if (in.readUnsignedShort() != 0x0100) throw new IOException();
   }
 
+  enum ProbePhase {
+    LOCAL("本地代理"), CONNECT("代理连接"), TLS("TLS 握手"), HTTP("HTTP 响应");
+
+    final String label;
+
+    ProbePhase(String label) {
+      this.label = label;
+    }
+  }
+
+  // Only a fixed label escapes this layer, never the node, URL, or exception details.
+  static final class ProbeTimeout extends SocketTimeoutException {
+    private static final long serialVersionUID = 1L;
+    final ProbePhase phase;
+
+    ProbeTimeout(ProbePhase phase) {
+      super(phase.label);
+      this.phase = phase;
+    }
+  }
+
+  static final class UnexpectedStatus extends IOException {
+    private static final long serialVersionUID = 1L;
+  }
+
+  // SO_TIMEOUT applies to each read. Fragments must share one status-prefix budget.
+  private static String readStatusPrefix(SSLSocket tls) throws IOException {
+    byte[] status = new byte[13];
+    InputStream response = tls.getInputStream();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+    int offset = 0;
+    while (offset < status.length) {
+      long left = deadline - System.nanoTime();
+      if (left <= 0) throw new SocketTimeoutException();
+      // Round up because a zero socket timeout means an unlimited wait.
+      tls.setSoTimeout((int) (1 + TimeUnit.NANOSECONDS.toMillis(left - 1)));
+      int n = response.read(status, offset, status.length - offset);
+      if (deadline - System.nanoTime() <= 0) throw new SocketTimeoutException();
+      if (n < 0) throw new EOFException();
+      offset += n;
+    }
+    return new String(status, "US-ASCII");
+  }
+
   long measure() throws Exception {
+    return measure(null);
+  }
+
+  long measure(NetworkState<?> network) throws Exception {
     final String host = "www.gstatic.com";
     if (!alive()) throw new IOException();
     Socket connection = new Socket();
     active.add(connection);
+    ProbePhase phase = ProbePhase.LOCAL;
     try (Socket socket = connection) {
+      if (network != null && !network.beginProbe(socket)) throw new IOException();
       login(socket);
+      phase = ProbePhase.CONNECT;
       socket.setSoTimeout(8000);
       DataInputStream in = new DataInputStream(socket.getInputStream());
       DataOutputStream out = new DataOutputStream(socket.getOutputStream());
@@ -134,6 +185,7 @@ final class Engine implements AutoCloseable {
       int len = kind == 1 ? 4 : kind == 4 ? 16 : kind == 3 ? in.readUnsignedByte() : 0;
       if (len == 0) throw new IOException();
       in.readFully(new byte[len + 2]);
+      phase = ProbePhase.TLS;
       SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
       try (SSLSocket tls = (SSLSocket) factory.createSocket(socket, host, 443, true)) {
         tls.setSoTimeout(8000);
@@ -142,19 +194,31 @@ final class Engine implements AutoCloseable {
         params.setServerNames(Collections.singletonList(new SNIHostName(host)));
         tls.setSSLParameters(params);
         tls.startHandshake();
+        phase = ProbePhase.HTTP;
         tls.getOutputStream()
             .write(
                 ("GET /generate_204 HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
                     .getBytes("US-ASCII"));
-        byte[] status = new byte[13];
-        try (DataInputStream response = new DataInputStream(tls.getInputStream())) {
-          response.readFully(status);
+        String prefix;
+        try {
+          prefix = readStatusPrefix(tls);
+        } catch (SocketTimeoutException timeout) {
+          // Closing TLS can wait for more input from the stalled peer. This
+          // probe owns a one-use transport, so abort it before TLS cleanup.
+          try {
+            connection.close();
+          } catch (IOException ignored) {
+          }
+          throw timeout;
         }
-        if (!new String(status, "US-ASCII").matches("HTTP/1[.]([01]) 204 .*"))
-          throw new IOException();
+        if (!prefix.matches("HTTP/1[.][01] [2-5][0-9]{2} ")) throw new IOException();
+        if (!prefix.startsWith("204", 9)) throw new UnexpectedStatus();
         return Math.max(1, (System.nanoTime() - start) / 1000000);
       }
+    } catch (SocketTimeoutException timeout) {
+      throw new ProbeTimeout(phase);
     } finally {
+      if (network != null) network.endProbe(connection);
       active.remove(connection);
     }
   }
