@@ -103,6 +103,22 @@ final class PersistentRelay {
       idle.echo(-3);
       System.out.println("Active and idle TCP streams survived two timeouts and split 204; "
           + seq + " active echoes, idle gap " + held + " ms");
+
+      // Use a fresh virtual retry window while keeping the same two real sockets.
+      Recovery busy = new Recovery();
+      require(busy.nextDelay(now) == 1000);
+      require(busy.nextDelay(now + 10000) == 4000);
+      require(busy.nextDelay(now + 30000) == 16000);
+      wifi.available("mobile", now + 50000);
+      long settled = now + 51500;
+      require(busy.liveAction(settled, false, wifi.action(settled))
+          == Recovery.LiveAction.DEFER_NETWORK);
+      require(busy.liveAction(settled, true, wifi.action(settled))
+          == Recovery.LiveAction.REJECT_MANUAL);
+      active.echo(++seq);
+      idle.echo(-4);
+      require(engine.alive());
+      System.out.println("Both original streams echoed with a deferred handoff and denied manual retry");
     }
   }
 }

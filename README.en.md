@@ -37,6 +37,8 @@ Other pairs of consecutive failures, including mixed timeout stages, can still r
 
 When Android reports that the default network has changed or disappeared, Flow cancels the previous network's periodic check and clears the failure streak. After a switch or a return, automatic recovery waits for the default network to remain unchanged for at least 1.5 seconds.
 
+If all three retries have been used within two minutes and the core and relay are still running, Flow keeps the current tunnel open. A pending handoff waits for both a free retry and a stable default network. Periodic checks pause during that wait. A denied manual request appears in Events and is never queued. You can still disconnect. Keeping the tunnel open does not guarantee connectivity. If the core or relay exits with no retries available, the VPN still closes.
+
 Profiles and subscription URLs use AES-GCM with an Android Keystore key. Subscriptions are fetched directly. The core temporarily reads plaintext in private storage. Abnormal exits can leave files behind. Events stay in memory. For [network reports](https://github.com/gezhi111/Flow-Android/issues/new?template=network.md), omit addresses, credentials, subscriptions, device identifiers and raw logs.
 
 ## Build and test

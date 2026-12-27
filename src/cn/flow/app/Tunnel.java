@@ -12,7 +12,7 @@ public final class Tunnel extends VpnService {
   static volatile boolean busy, up;
   static volatile String status = "未连接";
   static volatile Engine live;
-  private volatile boolean cancel, requested, manual;
+  private volatile boolean cancel, requested;
 
   private void stopNow() {
     cancel = true;
@@ -31,7 +31,6 @@ public final class Tunnel extends VpnService {
     }
     if (worker != null) {
       if ("restart".equals(i.getAction()) && up) {
-        manual = true;
         requested = true;
         Engine e = live;
         if (e != null) e.cancelChecks();
@@ -47,7 +46,6 @@ public final class Tunnel extends VpnService {
       return START_NOT_STICKY;
     }
     cancel = false;
-    manual = false;
     requested = false;
     NotificationManager nm = getSystemService(NotificationManager.class);
     nm.createNotificationChannel(
@@ -123,6 +121,7 @@ public final class Tunnel extends VpnService {
           if (cancel) break;
         }
         first = false;
+        boolean manual = false;
         boolean started = false;
         String error = "内核启动失败，请检查节点";
         try (Engine core = Session.engine("runtime")) {
@@ -161,29 +160,36 @@ public final class Tunnel extends VpnService {
           up = true;
           message(policy.mode == 2 ? "直连运行中" : "隧道已启动");
           ProbeSchedule probes = new ProbeSchedule(android.os.SystemClock.elapsedRealtime());
+          boolean notedDeferral = false;
           while (!cancel) {
             if (!core.alive() || !TProxyService.TProxyIsRunning()) {
+              manual = requested;
+              requested = false;
               message("转发服务中断");
               break;
             }
-            if (requested) {
-              requested = false;
-              message("手动重连");
+            long now = android.os.SystemClock.elapsedRealtime();
+            boolean userRequest = requested;
+            if (userRequest) requested = false;
+            NetworkState.Action network =
+                policy.retry ? monitor.state.action(now) : NetworkState.Action.NORMAL;
+            Recovery.LiveAction action = recovery.liveAction(now, userRequest, network);
+            if (action == Recovery.LiveAction.RESTART) {
+              manual = userRequest;
+              message(userRequest ? "手动重连" : "默认网络已切换或恢复");
               break;
             }
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (policy.retry) {
-              NetworkState.Action action = monitor.state.action(now);
-              if (action == NetworkState.Action.RESTART) {
-                message("默认网络已切换或恢复");
-                break;
+            if (action != Recovery.LiveAction.CONTINUE) {
+              if (action == Recovery.LiveAction.REJECT_MANUAL) {
+                Events.note("手动重连受限，保留当前隧道，请稍后重试");
+              } else if (action == Recovery.LiveAction.DEFER_NETWORK && !notedDeferral) {
+                Events.note("切网重连受限，保留当前隧道，等待重试");
+                notedDeferral = true;
               }
-              if (action == NetworkState.Action.WAIT) {
-                // Keep the VPN open and keep processing stop, manual restart and core exit.
-                probes.interrupted();
-                Thread.sleep(400);
-                continue;
-              }
+              // Poll again so stop, core exit and newer network callbacks still take priority.
+              probes.interrupted();
+              Thread.sleep(400);
+              continue;
             }
             if (policy.retry && policy.health && probes.due(now)) {
               Exception failure = null;
@@ -228,7 +234,6 @@ public final class Tunnel extends VpnService {
           bridge.delete();
         }
         if (!policy.retry && !manual) break;
-        manual = false;
       }
     } catch (Exception | LinkageError e) {
       if (!cancel) message("服务异常，请检查配置");
