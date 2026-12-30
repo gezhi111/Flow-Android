@@ -278,7 +278,7 @@ public final class Home extends Activity {
 
   private void save() {
     Prefs.save(this, policy);
-    Session.lastTest = "";
+    Session.offlineTest = "";
     refresh();
   }
 
@@ -686,6 +686,7 @@ public final class Home extends Activity {
     enable(erase, ready);
     enable(update, ready);
     enable(probe, Session.working.isEmpty() && (!busy || Tunnel.live != null));
+    String lastTest = Session.lastTest();
     testResult.setText(
         f == null
             ? "添加订阅或导入本地 YAML 后，可选择节点并测延迟。"
@@ -693,7 +694,7 @@ public final class Home extends Activity {
                 ? Session.working
                 : Session.working.equals("正在测延迟")
                     ? "正在测试…"
-                    : Session.lastTest.isEmpty() ? "尚未测试" : Session.lastTest);
+                    : lastTest.isEmpty() ? "尚未测试" : lastTest);
     if (f != null) {
       select.setText(label(f, f.index) + "   ▾");
       profiles.setText(f.title + "   ·   " + f.nodes.size() + " 个节点   ▾");

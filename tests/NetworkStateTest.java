@@ -10,6 +10,35 @@ public class NetworkStateTest {
     if (!ok) throw new AssertionError();
   }
 
+  private static void checkManualResults() {
+    NetworkState<String> state = new NetworkState<>();
+    ManualProbe display = new ManualProbe();
+    state.startingEngine(display);
+    Object first = display.begin();
+    state.available("wifi", 10);
+    state.available(new String("wifi"), 20);
+    expect(!state.lost("old") && display.publish(first, "87 ms"));
+    expect(!display.publish(first, "duplicate") && display.result().equals("87 ms"));
+    state.available("mobile", 30);
+    expect(display.result().isEmpty());
+
+    // The user can still test manually when auto-recovery is disabled.
+    Object pending = display.begin();
+    expect(!state.lost("wifi"));
+    expect(state.lost("mobile"));
+    state.available("mobile", 50);
+    expect(!display.publish(pending, "old timeout") && display.result().isEmpty());
+    Object old = display.begin();
+    state.available("wifi", 60);
+    Object fresh = display.begin();
+    expect(!display.publish(old, "old success"));
+    expect(display.publish(fresh, "current timeout"));
+    expect(display.result().equals("current timeout"));
+    state.available("wifi", 70);
+    expect(display.result().equals("current timeout"));
+    System.out.println("Manual results: stale successes and timeouts discarded across network changes");
+  }
+
   static void checkProbeLifecycle() throws IOException {
     NetworkState<String> state = new NetworkState<>();
     try (Socket first = new Socket(); Socket next = new Socket(); Socket other = new Socket()) {
@@ -22,13 +51,13 @@ public class NetworkStateTest {
       expect(!state.beginProbe(next));
       state.available("wifi", 50);
       expect(!state.beginProbe(next));
-      state.startingEngine();
+      state.startingEngine(new ManualProbe());
       expect(state.beginProbe(next));
       state.endProbe(first);
       state.available("mobile", 2000);
       expect(next.isClosed() && !other.isClosed());
       expect(!state.beginProbe(other));
-      state.startingEngine();
+      state.startingEngine(new ManualProbe());
       expect(state.beginProbe(other));
       state.endProbe(other);
       expect(state.lost("mobile") && !other.isClosed());
@@ -55,7 +84,7 @@ public class NetworkStateTest {
     expect(r.liveAction(119999, true, s.action(119999)) == Recovery.LiveAction.REJECT_MANUAL);
     expect(r.liveAction(120000, false, s.action(120000)) == Recovery.LiveAction.RESTART);
     expect(r.nextDelay(120000) == 16000);
-    s.startingEngine();
+    s.startingEngine(new ManualProbe());
     expect(r.liveAction(136000, false, s.action(136000)) == Recovery.LiveAction.CONTINUE);
 
     // A newer loss supersedes the deferred switch, even when a retry becomes available.
@@ -81,6 +110,7 @@ public class NetworkStateTest {
   }
 
   public static void main(String[] args) throws IOException {
+    checkManualResults();
     checkProbeLifecycle();
     checkDeferredHandoff();
     NetworkState<String> s = new NetworkState<>();
@@ -94,7 +124,7 @@ public class NetworkStateTest {
     s.available("wifi", 100000);
     s.available("wifi", 101000);
     expect(s.action(101499) == WAIT && s.action(101500) == RESTART);
-    s.startingEngine();
+    s.startingEngine(new ManualProbe());
     expect(s.action(101501) == NORMAL);
     // Late callbacks for the previous network cannot invalidate the new one.
     s.available("mobile", 102000);
@@ -103,14 +133,14 @@ public class NetworkStateTest {
     expect(s.action(103500) == WAIT);
     expect(s.action(104400) == RESTART);
     // Changes during startup remain pending. A loss cancels the pending deadline.
-    s.startingEngine();
+    s.startingEngine(new ManualProbe());
     s.available("mobile", 105000);
     expect(s.lost("mobile") && s.action(108000) == WAIT);
-    s.startingEngine();
+    s.startingEngine(new ManualProbe());
     expect(s.action(108100) == WAIT);
     s.available("mobile", 109000);
     expect(s.action(110500) == RESTART);
-    s.startingEngine();
+    s.startingEngine(new ManualProbe());
     expect(s.action(110501) == NORMAL);
     System.out.println("Network loss, same-network return, handoff and startup checks passed");
   }

@@ -75,6 +75,7 @@ public final class Tunnel extends VpnService {
                         stop)
                     .build())
             .build());
+    Session.offlineTest = "";
     busy = true;
     status = "正在启动";
     Events.note(status);
@@ -125,7 +126,7 @@ public final class Tunnel extends VpnService {
         boolean started = false;
         String error = "内核启动失败，请检查节点";
         try (Engine core = Session.engine("runtime")) {
-          monitor.state.startingEngine();
+          monitor.state.startingEngine(core.manual);
           core.launch(feed.selected(), policy);
           if (cancel) break;
           if (vpn == null) {

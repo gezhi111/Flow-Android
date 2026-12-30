@@ -13,6 +13,7 @@ final class NetworkState<T> {
   private long changedAt;
 
   private Socket probe;
+  private ManualProbe manual;
 
   // Register before any blocking I/O, including when a callback raced the worker's last poll.
   synchronized boolean beginProbe(Socket socket) {
@@ -43,6 +44,7 @@ final class NetworkState<T> {
       current = network;
       changedAt = now;
       if (!pending) return;
+      if (manual != null) manual.clear();
       stale = probe;
       probe = null;
     }
@@ -58,6 +60,7 @@ final class NetworkState<T> {
     synchronized (this) {
       if (!isCurrent(network)) return false;
       current = null;
+      if (manual != null) manual.clear();
       stale = probe;
       probe = null;
     }
@@ -66,7 +69,8 @@ final class NetworkState<T> {
   }
 
   // A new engine already uses the network present when launch starts.
-  synchronized void startingEngine() {
+  synchronized void startingEngine(ManualProbe display) {
+    manual = display;
     pending = false;
   }
 

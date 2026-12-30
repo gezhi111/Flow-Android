@@ -16,7 +16,10 @@ final class Engine implements AutoCloseable {
   private int port;
   private final Set<Socket> active = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+  final ManualProbe manual = new ManualProbe();
+
   void cancelChecks() {
+    manual.clear();
     for (Socket s : active)
       try {
         s.close();

@@ -141,6 +141,8 @@ public class Regression {
       } catch (IOException ok) {
       }
     }
+    ManualProbe retired;
+    Object queued;
     try (Engine engine =
         new Engine(new File("out/test"), new File(".deps/mih").getCanonicalPath(), "probe")) {
       engine.validate(f);
@@ -179,7 +181,16 @@ public class Regression {
       wifi.available("wifi", 0);
       PersistentRelay.check(engine, wifi);
       checkHandoff(engine);
+      Object cancelled = engine.manual.begin();
+      engine.cancelChecks();
+      require(!engine.manual.publish(cancelled, "cancelled check"));
+      require(engine.manual.publish(engine.manual.begin(), "new result"));
+      require(engine.manual.result().equals("new result"));
+      retired = engine.manual;
+      queued = retired.begin();
     }
+    require(!retired.publish(queued, "late result") && retired.result().isEmpty());
+    System.out.println("Cancelled and retired engine probe callbacks rejected");
     try (Engine stalled = new Engine(new File("out/test"),
         new File("tests/stalled_core.py").getCanonicalPath(), "stalled")) {
       stalled.launch(f.selected());
