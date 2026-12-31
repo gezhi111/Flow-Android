@@ -39,6 +39,30 @@ public class NetworkStateTest {
     System.out.println("Manual results: stale successes and timeouts discarded across network changes");
   }
 
+  static void checkManualTransport() throws IOException {
+    NetworkState<String> state = new NetworkState<>();
+    ManualProbe manual = new ManualProbe();
+    state.startingEngine(manual);
+    state.available("wifi", 0);
+    try (Socket timer = new Socket(); Socket first = new Socket(); Socket next = new Socket()) {
+      Object queued = manual.begin();
+      state.available("mobile", 10);
+      expect(!manual.attach(queued, first));
+      state.startingEngine(manual);
+      expect(state.beginProbe(timer));
+      expect(manual.attach(manual.begin(), first));
+      state.available("mobile", 20);
+      expect(!state.lost("wifi") && !first.isClosed() && !timer.isClosed());
+      expect(state.lost("mobile") && timer.isClosed() && first.isClosed());
+      state.available("wifi", 30);
+      expect(manual.attach(manual.begin(), next));
+      manual.detach(first);
+      expect(!next.isClosed());
+      state.available("mobile", 40);
+      expect(next.isClosed());
+    }
+  }
+
   static void checkProbeLifecycle() throws IOException {
     NetworkState<String> state = new NetworkState<>();
     try (Socket first = new Socket(); Socket next = new Socket(); Socket other = new Socket()) {
@@ -111,6 +135,7 @@ public class NetworkStateTest {
 
   public static void main(String[] args) throws IOException {
     checkManualResults();
+    checkManualTransport();
     checkProbeLifecycle();
     checkDeferredHandoff();
     NetworkState<String> s = new NetworkState<>();

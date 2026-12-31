@@ -43,7 +43,8 @@ def echo_stream(s):
 
 def mock():
  for code in ('204 No Content','503 Unavailable','503 Unavailable','302 Found','200 OK',
-              '999 Invalid',None,'204 No Content','silent','slow','split','handoff','204 No Content'):
+              '999 Invalid',None,'204 No Content','silent','slow','split',
+              *('handoff','204 No Content')*3):
   if code == 'silent':
    # Accept exactly two echo streams. Any reconnect breaks the HTTPS sequence.
    for _ in range(2):

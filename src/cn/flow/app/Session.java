@@ -112,7 +112,8 @@ final class Session {
           String outcome;
           try {
             if (running == null) e.launch(feed.selected());
-            outcome = "HTTPS 延迟 " + e.measure() + " ms";
+            long latency = running == null ? e.measure() : running.measureManual(ticket);
+            outcome = "HTTPS 延迟 " + latency + " ms";
           } catch (Engine.UnexpectedStatus ex) {
             outcome = "测速站已响应，未返回 204";
           } catch (Engine.ProbeTimeout ex) {

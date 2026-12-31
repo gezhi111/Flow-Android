@@ -35,7 +35,7 @@ final class NetworkState<T> {
   }
 
   void available(T network, long now) {
-    Socket stale;
+    Socket stale, staleManual;
     synchronized (this) {
       if (network.equals(current)) return;
       // The first callback establishes a baseline. After loss even the same handle is a return.
@@ -44,11 +44,12 @@ final class NetworkState<T> {
       current = network;
       changedAt = now;
       if (!pending) return;
-      if (manual != null) manual.clear();
+      staleManual = manual == null ? null : manual.clear();
       stale = probe;
       probe = null;
     }
     cancelProbe(stale);
+    cancelProbe(staleManual);
   }
 
   synchronized boolean isCurrent(T network) {
@@ -56,15 +57,16 @@ final class NetworkState<T> {
   }
 
   boolean lost(T network) {
-    Socket stale;
+    Socket stale, staleManual;
     synchronized (this) {
       if (!isCurrent(network)) return false;
       current = null;
-      if (manual != null) manual.clear();
+      staleManual = manual == null ? null : manual.clear();
       stale = probe;
       probe = null;
     }
     cancelProbe(stale);
+    cancelProbe(staleManual);
     return true;
   }
 

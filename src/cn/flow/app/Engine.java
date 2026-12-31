@@ -19,7 +19,7 @@ final class Engine implements AutoCloseable {
   final ManualProbe manual = new ManualProbe();
 
   void cancelChecks() {
-    manual.clear();
+    manual.clear(); // The active set below includes the manual transport.
     for (Socket s : active)
       try {
         s.close();
@@ -160,10 +160,18 @@ final class Engine implements AutoCloseable {
   }
 
   long measure() throws Exception {
-    return measure(null);
+    return measure(null, null);
   }
 
   long measure(NetworkState<?> network) throws Exception {
+    return measure(network, null);
+  }
+
+  long measureManual(Object ticket) throws Exception {
+    return measure(null, Objects.requireNonNull(ticket));
+  }
+
+  private long measure(NetworkState<?> network, Object ticket) throws Exception {
     final String host = "www.gstatic.com";
     if (!alive()) throw new IOException();
     Socket connection = new Socket();
@@ -171,6 +179,7 @@ final class Engine implements AutoCloseable {
     ProbePhase phase = ProbePhase.LOCAL;
     try (Socket socket = connection) {
       if (network != null && !network.beginProbe(socket)) throw new IOException();
+      if (ticket != null && !manual.attach(ticket, socket)) throw new IOException();
       login(socket);
       phase = ProbePhase.CONNECT;
       socket.setSoTimeout(8000);
@@ -222,6 +231,7 @@ final class Engine implements AutoCloseable {
       throw new ProbeTimeout(phase);
     } finally {
       if (network != null) network.endProbe(connection);
+      if (ticket != null) manual.detach(connection);
       active.remove(connection);
     }
   }

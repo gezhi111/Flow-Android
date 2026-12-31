@@ -25,7 +25,7 @@ Flow imports supported node fields only. See [Profile.java](src/cn/flow/app/Prof
 
 On this development branch, a timed-out single latency test or periodic check reports the last stage reached. 本地代理 indicates local proxy login, 代理连接 means waiting for a SOCKS connection reply, TLS 握手 indicates the TLS handshake and HTTP 响应 means waiting for HTTP status. Compare the result with actual browsing before reconnecting. A failed probe alone cannot establish that the entire tunnel is down.
 
-While the VPN is connected, the home screen shows manual latency results only for the current engine. A restart or a reported change or loss of the default network clears the previous reading. If an earlier test finishes late, the app tells you it ignored the result. Run a fresh test once the connection settles.
+While the VPN is connected, the home screen shows manual latency results only for the current engine. An engine restart clears the previous reading. When Android reports a change or loss of the default network, Flow cancels the old manual test, clears the reading and ignores late results, even with automatic recovery off. Run a fresh test once the connection settles.
 
 Fragments of the HTTP status prefix share one eight-second read deadline. The proxy connection and TLS handshake take additional time, so a complete probe can take longer.
 

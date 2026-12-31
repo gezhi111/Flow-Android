@@ -42,12 +42,18 @@ public class Regression {
     System.out.println("Probe timing, streak reset and consecutive failure checks passed");
   }
 
-  static void checkHandoff(Engine engine) throws Exception {
+  enum Change { PERIODIC_SWITCH, MANUAL_SWITCH, MANUAL_LOSS }
+
+  static void checkHandoff(Engine engine, Change change) throws Exception {
+    boolean manual = change != Change.PERIODIC_SWITCH;
     NetworkState<String> state = new NetworkState<>();
     state.available("wifi", 0);
     Path ready = Path.of("out/test/handoff.ready");
     Files.deleteIfExists(ready);
-    FutureTask<Long> probe = new FutureTask<>(() -> engine.measure(state));
+    state.startingEngine(engine.manual);
+    Object ticket = manual ? engine.manual.begin() : null;
+    FutureTask<Long> probe = new FutureTask<>(
+        () -> manual ? engine.measureManual(ticket) : engine.measure(state));
     new Thread(probe, "handoff-test").start();
     try {
       long start = System.nanoTime();
@@ -57,7 +63,8 @@ public class Regression {
       }
       require(!probe.isDone());
       long switched = System.nanoTime();
-      state.available("mobile", 1000);
+      if (change == Change.MANUAL_LOSS) require(state.lost("wifi"));
+      else state.available("mobile", 1000);
       try {
         probe.get(2, TimeUnit.SECONDS);
         throw new AssertionError("Stalled request returned a latency");
@@ -65,10 +72,19 @@ public class Regression {
         require(e.getCause() instanceof IOException && !(e.getCause() instanceof Engine.ProbeTimeout));
       }
       long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - switched);
-      require(elapsed < 2000 && state.action(2499) == NetworkState.Action.WAIT);
-      require(state.action(2500) == NetworkState.Action.RESTART);
-      require(engine.measure() > 0);
-      System.out.println("Handoff cancelled stalled HTTPS probe in " + elapsed
+      require(elapsed < 2000);
+      if (manual) require(!engine.manual.publish(ticket, "stale timeout"));
+      if (change == Change.MANUAL_LOSS) {
+        require(state.action(3000) == NetworkState.Action.WAIT);
+        state.available("wifi", 4000);
+      }
+      long returned = change == Change.MANUAL_LOSS ? 4000 : 1000;
+      require(state.action(returned + 1499) == NetworkState.Action.WAIT);
+      require(state.action(returned + 1500) == NetworkState.Action.RESTART);
+      // With auto-recovery disabled, a user can still test on the same engine.
+      Object fresh = engine.manual.begin();
+      require(engine.measureManual(fresh) > 0 && engine.manual.publish(fresh, "ok"));
+      System.out.println(change + " cancelled stalled HTTPS probe in " + elapsed
           + " ms; manual HTTPS 204 still works");
     } finally {
       Files.deleteIfExists(ready);
@@ -180,7 +196,7 @@ public class Regression {
       NetworkState<String> wifi = new NetworkState<>();
       wifi.available("wifi", 0);
       PersistentRelay.check(engine, wifi);
-      checkHandoff(engine);
+      for (Change change : Change.values()) checkHandoff(engine, change);
       Object cancelled = engine.manual.begin();
       engine.cancelChecks();
       require(!engine.manual.publish(cancelled, "cancelled check"));
