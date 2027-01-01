@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import socket
 import sys
+import time
 
 
 def read_exact(conn, count):
@@ -29,7 +30,7 @@ with socket.socket() as listener:
     listener.bind(("127.0.0.1", port))
     listener.listen()
     listener.settimeout(20)
-    for phase in ("startup", "local", "connect", "tls"):
+    for phase in ("startup", "local", "connect", "tls", "slow_connect", "slow_tls"):
         with listener.accept()[0] as conn:
             conn.settimeout(15)
             if read_exact(conn, 3) != bytes([5, 1, 2]):
@@ -47,6 +48,17 @@ with socket.socket() as listener:
             if read_exact(conn, 4) != bytes([5, 1, 0, 3]):
                 raise ValueError("Unexpected request")
             read_exact(conn, read_exact(conn, 1)[0] + 2)
-            if phase == "tls":
+            if phase == "slow_connect":
+                # Partial SOCKS reply. A second fragment must not restart the budget.
+                conn.sendall(bytes([5, 0, 0, 1]))
+                time.sleep(5)
+                conn.sendall(bytes(2))
+            if phase in ("tls", "slow_tls"):
                 conn.sendall(bytes([5, 0, 0, 1]) + bytes(6))
+            if phase == "slow_tls":
+                # Leave a handshake record header incomplete across two TCP writes.
+                read_exact(conn, 5)
+                conn.sendall(bytes([22, 3]))
+                time.sleep(5)
+                conn.sendall(bytes([3, 0]))
             stall(conn)

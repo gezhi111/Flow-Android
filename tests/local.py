@@ -44,7 +44,7 @@ def echo_stream(s):
 def mock():
  for code in ('204 No Content','503 Unavailable','503 Unavailable','302 Found','200 OK',
               '999 Invalid',None,'204 No Content','silent','slow','split',
-              *('handoff','204 No Content')*3):
+              *('handoff','204 No Content')*3,'partial_record','separate_budgets'):
   if code == 'silent':
    # Accept exactly two echo streams. Any reconnect breaks the HTTPS sequence.
    for _ in range(2):
@@ -62,6 +62,11 @@ def mock():
    assert read(read(1)[0])==b'www.gstatic.com'
    assert read(2)==struct.pack('!H',443)
    s.sendall(b'\5\0\0\1'+bytes(6))
+   if code == 'partial_record':
+    raw=s.dup()
+   if code == 'separate_budgets':
+    assert s.recv(1,socket.MSG_PEEK)
+    time.sleep(5)
    with ctx.wrap_socket(s,server_side=True) as tls:
     req=b''
     while b'\r\n\r\n' not in req:
@@ -69,7 +74,17 @@ def mock():
      assert chunk and len(req)+len(chunk)<=8192
      req+=chunk
     assert req.startswith(b'GET /generate_204 ')
-    if code == 'slow':
+    if code == 'partial_record':
+     # After a real handshake, fragment one incomplete TLS application record.
+     with raw:
+      raw.sendall(bytes([23,3]))
+      time.sleep(5)
+      raw.sendall(bytes([3,0]))
+      assert tls.recv(1)==b""
+    elif code == 'separate_budgets':
+     time.sleep(5)
+     tls.sendall(b'HTTP/1.1 204 OK\r\n\r\n')
+    elif code == 'slow':
      # Keep the peer open and do not read the client's TLS close notification.
      tls.sendall(b'HTTP')
      time.sleep(5)
@@ -99,7 +114,7 @@ def run_mock():
  except Exception as e:
   errors.append(e)
 t=threading.Thread(target=run_mock,daemon=True);t.start()
-subprocess.run(['java','-Djavax.net.ssl.trustStore=out/test/mock.p12','-Djavax.net.ssl.trustStorePassword=localdemo','-cp','out/test:yaml.jar:.deps/json.jar','cn.flow.app.Regression','loopback'],cwd='../..',check=True,timeout=95+soak)
+subprocess.run(['java','-Djavax.net.ssl.trustStore=out/test/mock.p12','-Djavax.net.ssl.trustStorePassword=localdemo','-cp','out/test:yaml.jar:.deps/json.jar','cn.flow.app.Regression','loopback'],cwd='../..',check=True,timeout=135+soak)
 t.join(2);assert not t.is_alive()
 assert len(streams)==2
 for worker in streams:

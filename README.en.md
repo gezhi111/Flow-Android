@@ -27,7 +27,7 @@ On this development branch, a timed-out single latency test or periodic check re
 
 While the VPN is connected, the home screen shows manual latency results only for the current engine. An engine restart clears the previous reading. When Android reports a change or loss of the default network, Flow cancels the old manual test, clears the reading and ignores late results, even with automatic recovery off. Run a fresh test once the connection settles.
 
-Fragments of the HTTP status prefix share one eight-second read deadline. The proxy connection and TLS handshake take additional time, so a complete probe can take longer.
+The proxy connection, TLS handshake and HTTP status check each have a separate eight-second deadline. Receiving part of a reply does not reset the clock. A full test can therefore take longer than eight seconds. A deadline closes only that probe’s socket. Automatic restarts depend on the periodic check settings and failure history.
 
 Excluded apps bypass the VPN. Flow itself is excluded to prevent loops. DNS defaults to 1.1.1.1 and requires UDP support. Only IPv4 routes are installed. The app relies on Android for IPv6 handling and offers no permanent kill switch. Traffic may resume directly after a stop or exhausted retries.
 

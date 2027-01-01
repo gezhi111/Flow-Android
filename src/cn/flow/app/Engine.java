@@ -141,18 +141,14 @@ final class Engine implements AutoCloseable {
   }
 
   // SO_TIMEOUT applies to each read. Fragments must share one status-prefix budget.
-  private static String readStatusPrefix(SSLSocket tls) throws IOException {
+  private static String readStatusPrefix(SSLSocket tls, ProbeDeadline budget) throws IOException {
     byte[] status = new byte[13];
     InputStream response = tls.getInputStream();
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
     int offset = 0;
     while (offset < status.length) {
-      long left = deadline - System.nanoTime();
-      if (left <= 0) throw new SocketTimeoutException();
-      // Round up because a zero socket timeout means an unlimited wait.
-      tls.setSoTimeout((int) (1 + TimeUnit.NANOSECONDS.toMillis(left - 1)));
+      tls.setSoTimeout(budget.remainingMillis());
       int n = response.read(status, offset, status.length - offset);
-      if (deadline - System.nanoTime() <= 0) throw new SocketTimeoutException();
+      budget.remainingMillis();
       if (n < 0) throw new EOFException();
       offset += n;
     }
@@ -176,13 +172,13 @@ final class Engine implements AutoCloseable {
     if (!alive()) throw new IOException();
     Socket connection = new Socket();
     active.add(connection);
-    ProbePhase phase = ProbePhase.LOCAL;
-    try (Socket socket = connection) {
+    ProbeDeadline budget = new ProbeDeadline(connection);
+    try (Socket socket = connection; ProbeDeadline timer = budget) {
       if (network != null && !network.beginProbe(socket)) throw new IOException();
       if (ticket != null && !manual.attach(ticket, socket)) throw new IOException();
       login(socket);
-      phase = ProbePhase.CONNECT;
-      socket.setSoTimeout(8000);
+      timer.enter(ProbePhase.CONNECT);
+      socket.setSoTimeout(timer.remainingMillis());
       DataInputStream in = new DataInputStream(socket.getInputStream());
       DataOutputStream out = new DataOutputStream(socket.getOutputStream());
       long start = System.nanoTime();
@@ -197,23 +193,23 @@ final class Engine implements AutoCloseable {
       int len = kind == 1 ? 4 : kind == 4 ? 16 : kind == 3 ? in.readUnsignedByte() : 0;
       if (len == 0) throw new IOException();
       in.readFully(new byte[len + 2]);
-      phase = ProbePhase.TLS;
+      timer.enter(ProbePhase.TLS);
       SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
       try (SSLSocket tls = (SSLSocket) factory.createSocket(socket, host, 443, true)) {
-        tls.setSoTimeout(8000);
+        tls.setSoTimeout(timer.remainingMillis());
         SSLParameters params = tls.getSSLParameters();
         params.setEndpointIdentificationAlgorithm("HTTPS");
         params.setServerNames(Collections.singletonList(new SNIHostName(host)));
         tls.setSSLParameters(params);
         tls.startHandshake();
-        phase = ProbePhase.HTTP;
+        timer.enter(ProbePhase.HTTP);
         tls.getOutputStream()
             .write(
                 ("GET /generate_204 HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
                     .getBytes("US-ASCII"));
         String prefix;
         try {
-          prefix = readStatusPrefix(tls);
+          prefix = readStatusPrefix(tls, timer);
         } catch (SocketTimeoutException timeout) {
           // Closing TLS can wait for more input from the stalled peer. This
           // probe owns a one-use transport, so abort it before TLS cleanup.
@@ -227,8 +223,8 @@ final class Engine implements AutoCloseable {
         if (!prefix.startsWith("204", 9)) throw new UnexpectedStatus();
         return Math.max(1, (System.nanoTime() - start) / 1000000);
       }
-    } catch (SocketTimeoutException timeout) {
-      throw new ProbeTimeout(phase);
+    } catch (IOException error) {
+      throw budget.failure(error);
     } finally {
       if (network != null) network.endProbe(connection);
       if (ticket != null) manual.detach(connection);

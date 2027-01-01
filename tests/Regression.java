@@ -25,6 +25,14 @@ public class Regression {
     }
   }
 
+  static void checkFragments(Engine engine, Engine.ProbePhase phase) throws Exception {
+    long start = System.nanoTime();
+    expectTimeout(engine, phase, phase.label);
+    long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    System.out.println("Fragmented " + phase + " timeout in " + elapsed + " ms");
+    require(elapsed >= 7900 && elapsed < 10000);
+  }
+
   static void checkSchedule() {
     ProbeSchedule schedule = new ProbeSchedule(1000);
     require(!schedule.due(60999) && schedule.due(61000));
@@ -197,6 +205,11 @@ public class Regression {
       wifi.available("wifi", 0);
       PersistentRelay.check(engine, wifi);
       for (Change change : Change.values()) checkHandoff(engine, change);
+      checkFragments(engine, Engine.ProbePhase.HTTP);
+      long recovered = engine.measure();
+      require(recovered >= 9500);
+      System.out.println("HTTPS 204 after partial TLS record on the same engine in "
+          + recovered + " ms across separate TLS and HTTP deadlines");
       Object cancelled = engine.manual.begin();
       engine.cancelChecks();
       require(!engine.manual.publish(cancelled, "cancelled check"));
@@ -213,6 +226,8 @@ public class Regression {
       expectTimeout(stalled, Engine.ProbePhase.LOCAL, "本地代理");
       expectTimeout(stalled, Engine.ProbePhase.CONNECT, "代理连接");
       expectTimeout(stalled, Engine.ProbePhase.TLS, "TLS 握手");
+      checkFragments(stalled, Engine.ProbePhase.CONNECT);
+      checkFragments(stalled, Engine.ProbePhase.TLS);
     }
   }
 }
