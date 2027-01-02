@@ -54,10 +54,22 @@ final class PersistentRelay {
     }
   }
 
+  private static Map<?, ?> proxyFor(Engine engine) {
+    Map<?, ?> bridge = new Yaml(new SafeConstructor(new LoaderOptions())).load(engine.bridge());
+    return (Map<?, ?>) bridge.get("socks5");
+  }
+
+  static void checkNewConnection(Engine engine) throws IOException {
+    try (Socket socket = new Socket()) {
+      PersistentRelay relay = new PersistentRelay(socket, proxyFor(engine));
+      relay.echo(1);
+      relay.echo(2);
+    }
+  }
+
   static void check(Engine engine, NetworkState<String> wifi) throws Exception {
     int seconds = Integer.parseInt(System.getenv().getOrDefault("FLOW_SOAK_SECONDS", "0"));
-    Map<?, ?> bridge = new Yaml(new SafeConstructor(new LoaderOptions())).load(engine.bridge());
-    Map<?, ?> proxy = (Map<?, ?>) bridge.get("socks5");
+    Map<?, ?> proxy = proxyFor(engine);
     try (Socket first = new Socket(); Socket second = new Socket()) {
       PersistentRelay active = new PersistentRelay(first, proxy);
       PersistentRelay idle = new PersistentRelay(second, proxy);

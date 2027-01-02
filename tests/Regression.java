@@ -99,6 +99,59 @@ public class Regression {
     }
   }
 
+  static void checkRestart(Feed feed) throws Exception {
+    File files = new File("out/test");
+    String binary = new File(".deps/mih").getCanonicalPath();
+    Recovery recovery = new Recovery();
+    NetworkState<String> network = new NetworkState<>();
+    network.available("wifi", 0);
+    ProbeSchedule schedule = new ProbeSchedule(0);
+    long now = 60000;
+    try (Engine old = new Engine(files, binary, "recovery")) {
+      network.startingEngine(old.manual);
+      old.launch(feed.selected());
+      for (int attempt = 0; attempt < 2; attempt++) {
+        require(schedule.due(now));
+        long start = System.nanoTime();
+        try {
+          old.measure(network);
+          throw new AssertionError("Expected stalled handshake");
+        } catch (Engine.ProbeTimeout timeout) {
+          require(timeout.phase == Engine.ProbePhase.TLS && old.alive());
+          now += TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+          require(schedule.completed(now, timeout) == (attempt == 0 ? RETRY : REQUEST_RESTART));
+        }
+        if (attempt == 0) {
+          require(!schedule.due(now + 14999));
+          now += 15000; // Advance the polling clock, not the socket timeouts.
+        }
+      }
+      require(recovery.allowProbeRestart(now));
+      // The worker has decided to replace this engine, but it is still published.
+      old.requestRestart();
+      require(old.restartRequested());
+    }
+    require(recovery.nextDelay(now) == 1000);
+    now += 1000;
+    try (Engine fresh = new Engine(files, binary, "recovery")) {
+      network.startingEngine(fresh.manual);
+      fresh.launch(feed.selected());
+      require(recovery.liveAction(now, fresh.takeRestart(), network.action(now))
+          == Recovery.LiveAction.CONTINUE);
+      ProbeSchedule next = new ProbeSchedule(now);
+      require(!next.due(now + 59999) && next.due(now + 60000));
+      require(fresh.measure(network) > 0);
+      require(next.completed(now + 60000, null) == NORMAL);
+      PersistentRelay.checkNewConnection(fresh);
+      require(!recovery.allowProbeRestart(now + 60000));
+      require(fresh.alive() && !fresh.restartRequested());
+      fresh.requestRestart();
+      fresh.requestRestart();
+      require(fresh.takeRestart() && !fresh.takeRestart());
+    }
+    System.out.println("Two TLS timeouts, one replacement, HTTPS 204 and new TCP echoes passed");
+  }
+
   public static void main(String[] args) throws Exception {
     String a = "  - {name: A, type: socks5, server: 127.0.0.1, port: 31234}\n";
     String b = a.replace("name: A", "name: B");
@@ -220,6 +273,7 @@ public class Regression {
     }
     require(!retired.publish(queued, "late result") && retired.result().isEmpty());
     System.out.println("Cancelled and retired engine probe callbacks rejected");
+    checkRestart(f);
     try (Engine stalled = new Engine(new File("out/test"),
         new File("tests/stalled_core.py").getCanonicalPath(), "stalled")) {
       stalled.launch(f.selected());

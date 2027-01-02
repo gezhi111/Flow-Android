@@ -12,7 +12,7 @@ public final class Tunnel extends VpnService {
   static volatile boolean busy, up;
   static volatile String status = "未连接";
   static volatile Engine live;
-  private volatile boolean cancel, requested;
+  private volatile boolean cancel;
 
   private void stopNow() {
     cancel = true;
@@ -30,11 +30,8 @@ public final class Tunnel extends VpnService {
       return START_NOT_STICKY;
     }
     if (worker != null) {
-      if ("restart".equals(i.getAction()) && up) {
-        requested = true;
-        Engine e = live;
-        if (e != null) e.cancelChecks();
-      }
+      Engine current = live;
+      if ("restart".equals(i.getAction()) && current != null && up) current.requestRestart();
       return START_NOT_STICKY;
     }
     if ("restart".equals(i.getAction())) {
@@ -46,7 +43,6 @@ public final class Tunnel extends VpnService {
       return START_NOT_STICKY;
     }
     cancel = false;
-    requested = false;
     NotificationManager nm = getSystemService(NotificationManager.class);
     nm.createNotificationChannel(
         new NotificationChannel("vpn", "隧道状态", NotificationManager.IMPORTANCE_LOW));
@@ -164,14 +160,12 @@ public final class Tunnel extends VpnService {
           boolean notedDeferral = false;
           while (!cancel) {
             if (!core.alive() || !TProxyService.TProxyIsRunning()) {
-              manual = requested;
-              requested = false;
+              manual = core.takeRestart();
               message("转发服务中断");
               break;
             }
             long now = android.os.SystemClock.elapsedRealtime();
-            boolean userRequest = requested;
-            if (userRequest) requested = false;
+            boolean userRequest = core.takeRestart();
             NetworkState.Action network =
                 policy.retry ? monitor.state.action(now) : NetworkState.Action.NORMAL;
             Recovery.LiveAction action = recovery.liveAction(now, userRequest, network);
@@ -201,7 +195,8 @@ public final class Tunnel extends VpnService {
               }
               if (cancel) break;
               long finished = android.os.SystemClock.elapsedRealtime();
-              if (requested || monitor.state.action(finished) != NetworkState.Action.NORMAL) {
+              if (core.restartRequested()
+                  || monitor.state.action(finished) != NetworkState.Action.NORMAL) {
                 probes.interrupted();
                 continue;
               }

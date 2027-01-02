@@ -5,6 +5,7 @@ import java.net.*;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.*;
 
 // Shared by the VPN and short-lived, user-triggered HTTPS latency checks.
@@ -17,6 +18,22 @@ final class Engine implements AutoCloseable {
   private final Set<Socket> active = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   final ManualProbe manual = new ManualProbe();
+
+  // A request arriving during teardown belongs only to this engine.
+  private final AtomicBoolean restart = new AtomicBoolean();
+
+  void requestRestart() {
+    restart.set(true);
+    cancelChecks();
+  }
+
+  boolean restartRequested() {
+    return restart.get();
+  }
+
+  boolean takeRestart() {
+    return restart.getAndSet(false);
+  }
 
   void cancelChecks() {
     manual.clear(); // The active set below includes the manual transport.
@@ -174,7 +191,9 @@ final class Engine implements AutoCloseable {
     active.add(connection);
     ProbeDeadline budget = new ProbeDeadline(connection);
     try (Socket socket = connection; ProbeDeadline timer = budget) {
-      if (network != null && !network.beginProbe(socket)) throw new IOException();
+      // A request may have arrived between the worker poll and socket registration.
+      if (network != null && (restartRequested() || !network.beginProbe(socket)))
+        throw new IOException();
       if (ticket != null && !manual.attach(ticket, socket)) throw new IOException();
       login(socket);
       timer.enter(ProbePhase.CONNECT);
