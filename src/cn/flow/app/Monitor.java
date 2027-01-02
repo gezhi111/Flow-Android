@@ -6,12 +6,10 @@ import android.net.*;
 final class Monitor extends ConnectivityManager.NetworkCallback {
   private final ConnectivityManager manager;
   private boolean registered;
-  private Network latest;
-  volatile int changes;
+  final NetworkState<Network> state = new NetworkState<>();
 
-  public synchronized void onAvailable(Network n) {
-    if (latest != null && !latest.equals(n)) changes++;
-    latest = n;
+  public void onAvailable(Network n) {
+    state.available(n, android.os.SystemClock.elapsedRealtime());
   }
 
   private String last = "";
@@ -38,6 +36,7 @@ final class Monitor extends ConnectivityManager.NetworkCallback {
   }
 
   public void onCapabilitiesChanged(Network n, NetworkCapabilities cap) {
+    if (!state.isCurrent(n)) return;
     String name =
         cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
             ? "Wi-Fi"
@@ -54,6 +53,7 @@ final class Monitor extends ConnectivityManager.NetworkCallback {
   }
 
   public void onLost(Network n) {
+    if (!state.lost(n)) return;
     last = "";
     Events.note("默认网络断开");
   }

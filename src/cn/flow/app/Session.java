@@ -3,14 +3,13 @@ package cn.flow.app;
 import android.content.Context;
 import android.os.*;
 import android.widget.Toast;
-import java.net.SocketTimeoutException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 // Publish only fully committed snapshots to the main thread.
 final class Session {
   static volatile Catalog data;
-  static volatile String working = "", lastTest = "";
+  static volatile String working = "", offlineTest = "";
   static volatile boolean failed;
   static Context app;
   static boolean initialized;
@@ -55,7 +54,7 @@ final class Session {
                 () -> {
                   data = next;
                   failed = false;
-                  lastTest = "";
+                  offlineTest = "";
                   finish(ok);
                 });
           } catch (Exception | StackOverflowError | LinkageError e) {
@@ -93,11 +92,18 @@ final class Session {
         app.getFilesDir(), app.getApplicationInfo().nativeLibraryDir + "/libmihomo.so", dir);
   }
 
+  static String lastTest() {
+    Engine running = Tunnel.live;
+    if (running != null) return running.manual.result();
+    return Tunnel.busy ? "" : offlineTest;
+  }
+
   static void probe() {
     if (!working.isEmpty() || data == null || data.active() == null) return;
     Engine running = Tunnel.live;
     if (Tunnel.busy && running == null) return;
     final Feed feed = data.active();
+    Object ticket = running == null ? null : running.manual.begin();
     working = "正在测延迟";
     Events.note("开始 HTTPS 测试");
     queue.execute(
@@ -106,9 +112,12 @@ final class Session {
           String outcome;
           try {
             if (running == null) e.launch(feed.selected());
-            outcome = "HTTPS 延迟 " + e.measure() + " ms";
-          } catch (SocketTimeoutException ex) {
-            outcome = "HTTPS 测试超时";
+            long latency = running == null ? e.measure() : running.measureManual(ticket);
+            outcome = "HTTPS 延迟 " + latency + " ms";
+          } catch (Engine.UnexpectedStatus ex) {
+            outcome = "测速站已响应，未返回 204";
+          } catch (Engine.ProbeTimeout ex) {
+            outcome = "HTTPS 测试超时 · " + ex.phase.label;
           } catch (Exception | LinkageError ex) {
             outcome = "测试失败，请检查节点或测试站点";
           } finally {
@@ -117,7 +126,12 @@ final class Session {
           String result = outcome;
           main.post(
               () -> {
-                lastTest = result;
+                if (running == null) {
+                  offlineTest = result;
+                } else if (running != Tunnel.live || !running.manual.publish(ticket, result)) {
+                  finish("连接状态已变化或测速已取消，本次结果已忽略");
+                  return;
+                }
                 finish(result);
               });
         });
@@ -163,7 +177,7 @@ final class Session {
           main.post(
               () -> {
                 batch = false;
-                lastTest = msg;
+                offlineTest = msg;
                 finish(msg);
               });
         });

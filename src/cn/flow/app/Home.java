@@ -278,7 +278,7 @@ public final class Home extends Activity {
 
   private void save() {
     Prefs.save(this, policy);
-    Session.lastTest = "";
+    Session.offlineTest = "";
     refresh();
   }
 
@@ -290,7 +290,7 @@ public final class Home extends Activity {
     }
     new AlertDialog.Builder(this)
         .setTitle("开启定时连通检查？")
-        .setMessage("连接时约每分钟访问 www.gstatic.com/generate_204。失败后 15 秒复测，连续两次失败重连。测试站点本身不可用也可能触发重连。")
+        .setMessage("连接时约每分钟访问 www.gstatic.com/generate_204。失败后约 15 秒复测。两次均为 HTTP 响应超时，或收到有效的非 204 最终状态码时，保持连接。其他连续两次失败会尝试重连，最多每 5 分钟一次。测速站故障仍可能引起误重连。")
         .setNegativeButton("取消", null)
         .setPositiveButton(
             "开启",
@@ -686,6 +686,7 @@ public final class Home extends Activity {
     enable(erase, ready);
     enable(update, ready);
     enable(probe, Session.working.isEmpty() && (!busy || Tunnel.live != null));
+    String lastTest = Session.lastTest();
     testResult.setText(
         f == null
             ? "添加订阅或导入本地 YAML 后，可选择节点并测延迟。"
@@ -693,7 +694,7 @@ public final class Home extends Activity {
                 ? Session.working
                 : Session.working.equals("正在测延迟")
                     ? "正在测试…"
-                    : Session.lastTest.isEmpty() ? "尚未测试" : Session.lastTest);
+                    : lastTest.isEmpty() ? "尚未测试" : lastTest);
     if (f != null) {
       select.setText(label(f, f.index) + "   ▾");
       profiles.setText(f.title + "   ·   " + f.nodes.size() + " 个节点   ▾");

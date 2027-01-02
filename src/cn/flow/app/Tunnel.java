@@ -12,7 +12,7 @@ public final class Tunnel extends VpnService {
   static volatile boolean busy, up;
   static volatile String status = "未连接";
   static volatile Engine live;
-  private volatile boolean cancel, requested, manual;
+  private volatile boolean cancel;
 
   private void stopNow() {
     cancel = true;
@@ -30,12 +30,8 @@ public final class Tunnel extends VpnService {
       return START_NOT_STICKY;
     }
     if (worker != null) {
-      if ("restart".equals(i.getAction()) && up) {
-        manual = true;
-        requested = true;
-        Engine e = live;
-        if (e != null) e.cancelChecks();
-      }
+      Engine current = live;
+      if ("restart".equals(i.getAction()) && current != null && up) current.requestRestart();
       return START_NOT_STICKY;
     }
     if ("restart".equals(i.getAction())) {
@@ -47,8 +43,6 @@ public final class Tunnel extends VpnService {
       return START_NOT_STICKY;
     }
     cancel = false;
-    manual = false;
-    requested = false;
     NotificationManager nm = getSystemService(NotificationManager.class);
     nm.createNotificationChannel(
         new NotificationChannel("vpn", "隧道状态", NotificationManager.IMPORTANCE_LOW));
@@ -77,6 +71,7 @@ public final class Tunnel extends VpnService {
                         stop)
                     .build())
             .build());
+    Session.offlineTest = "";
     busy = true;
     status = "正在启动";
     Events.note(status);
@@ -110,7 +105,6 @@ public final class Tunnel extends VpnService {
     try {
       Policy policy = Prefs.read(this);
       Feed feed = Session.data.active();
-      int seen = monitor.changes;
       boolean first = true;
       while (!cancel) {
         if (!first) {
@@ -124,9 +118,11 @@ public final class Tunnel extends VpnService {
           if (cancel) break;
         }
         first = false;
+        boolean manual = false;
         boolean started = false;
         String error = "内核启动失败，请检查节点";
         try (Engine core = Session.engine("runtime")) {
+          monitor.state.startingEngine(core.manual);
           core.launch(feed.selected(), policy);
           if (cancel) break;
           if (vpn == null) {
@@ -160,39 +156,67 @@ public final class Tunnel extends VpnService {
           live = core;
           up = true;
           message(policy.mode == 2 ? "直连运行中" : "隧道已启动");
-          seen = monitor.changes;
-          long checkAt = android.os.SystemClock.elapsedRealtime() + 60000;
-          int misses = 0;
+          ProbeSchedule probes = new ProbeSchedule(android.os.SystemClock.elapsedRealtime());
+          boolean notedDeferral = false;
           while (!cancel) {
             if (!core.alive() || !TProxyService.TProxyIsRunning()) {
+              manual = core.takeRestart();
               message("转发服务中断");
               break;
             }
-            if (requested) {
-              requested = false;
-              message("手动重连");
+            long now = android.os.SystemClock.elapsedRealtime();
+            boolean userRequest = core.takeRestart();
+            NetworkState.Action network =
+                policy.retry ? monitor.state.action(now) : NetworkState.Action.NORMAL;
+            Recovery.LiveAction action = recovery.liveAction(now, userRequest, network);
+            if (action == Recovery.LiveAction.RESTART) {
+              manual = userRequest;
+              message(userRequest ? "手动重连" : "默认网络已切换或恢复");
               break;
             }
-            if (policy.retry && seen != monitor.changes) {
-              message("网络已切换");
-              break;
+            if (action != Recovery.LiveAction.CONTINUE) {
+              if (action == Recovery.LiveAction.REJECT_MANUAL) {
+                Events.note("手动重连受限，保留当前隧道，请稍后重试");
+              } else if (action == Recovery.LiveAction.DEFER_NETWORK && !notedDeferral) {
+                Events.note("切网重连受限，保留当前隧道，等待重试");
+                notedDeferral = true;
+              }
+              // Poll again so stop, core exit and newer network callbacks still take priority.
+              probes.interrupted();
+              Thread.sleep(400);
+              continue;
             }
-            if (policy.retry
-                && policy.health
-                && android.os.SystemClock.elapsedRealtime() >= checkAt) {
+            if (policy.retry && policy.health && probes.due(now)) {
+              Exception failure = null;
               try {
-                core.measure();
-                misses = 0;
-              } catch (Exception failure) {
-                if (cancel) break;
+                core.measure(monitor.state);
+              } catch (Exception e) {
+                failure = e;
+              }
+              if (cancel) break;
+              long finished = android.os.SystemClock.elapsedRealtime();
+              if (core.restartRequested()
+                  || monitor.state.action(finished) != NetworkState.Action.NORMAL) {
+                probes.interrupted();
+                continue;
+              }
+              if (failure instanceof Engine.UnexpectedStatus) {
+                Events.note("测速站已响应，未返回 204，保持连接");
+              } else if (failure instanceof Engine.ProbeTimeout) {
+                Events.note("连通性检查超时 · " + ((Engine.ProbeTimeout) failure).phase.label);
+              } else if (failure != null) {
                 Events.note("连通性检查失败");
-                misses++;
               }
-              if (misses >= 2) {
-                message("连续两次检查失败");
-                break;
+              ProbeSchedule.Action decision = probes.completed(finished, failure);
+              if (decision == ProbeSchedule.Action.KEEP_AFTER_HTTP_TIMEOUTS) {
+                Events.note("两次 HTTP 响应超时，保留当前隧道");
+              } else if (decision == ProbeSchedule.Action.REQUEST_RESTART) {
+                if (recovery.allowProbeRestart(finished)) {
+                  message("连续两次检查失败");
+                  break;
+                }
+                Events.note("检查连续失败，重连受限，保留当前隧道");
               }
-              checkAt = android.os.SystemClock.elapsedRealtime() + (misses > 0 ? 15000 : 60000);
             }
             Thread.sleep(400);
           }
@@ -206,7 +230,6 @@ public final class Tunnel extends VpnService {
           bridge.delete();
         }
         if (!policy.retry && !manual) break;
-        manual = false;
       }
     } catch (Exception | LinkageError e) {
       if (!cancel) message("服务异常，请检查配置");
